@@ -205,29 +205,39 @@ private fun formatUsd(v: Double): String {
 }
 
 private fun friendlyName(pos: MonitoredPosition): String = when {
-    pos.protocol == "kamino" -> "Kamino · ${pos.marketSymbol}"
-    pos.protocol == "save" -> "Save · ${pos.marketSymbol}"
-    pos.protocol == "hyperliquid" -> "${pos.marketSymbol} Perp"
-    pos.protocol == "jupiter-perps" -> "${pos.marketSymbol} Perp"
-    pos.protocol == "nft-sol" || pos.protocol == "nft-opensea" ->
-        pos.marketLabel.substringBefore("·").trim().ifBlank { pos.marketSymbol }
+    pos.protocol == "kamino" -> {
+        val borrow = pos.borrowSymbol
+        if (!borrow.isNullOrBlank()) "Kamino · ${pos.collateralSymbol} / $borrow"
+        else "Kamino · ${pos.collateralSymbol}"
+    }
+    pos.protocol == "jupiter-perps" -> "${pos.marketSymbol}-PERP"
+    pos.protocol == "nft-sol" -> pos.marketSymbol.ifBlank { pos.collectionName ?: "NFT Listing" }
     pos.protocol == "solana-wallet" -> pos.marketSymbol
     else -> pos.marketSymbol
 }
 
 private fun friendlyRightValue(pos: MonitoredPosition): String = when (pos.protocol) {
-    "nft-sol", "nft-opensea" -> "${"%.2f".format(pos.markPriceUsd)} ${pos.collateralSymbol}"
+    "nft-sol" -> "${"%.2f".format(pos.listedPriceSol ?: pos.markPriceUsd)} SOL"
+    "kamino" -> {
+        val ltv = pos.currentLtvPct
+        if (ltv != null) "${"%.1f".format(ltv)}% LTV" else "${"%.1f".format(pos.distanceToLiqPct)}%"
+    }
     "solana-wallet" -> formatUsd(pos.sizeUsd)
-    else -> "${"%.1f".format(pos.distanceToLiqPct)}%"
+    else -> "${"%.1f".format(pos.distanceToLiqPct)}% to liq"
 }
 
 private fun cardGradient(pos: MonitoredPosition): List<Color> = when {
-    pos.protocol == "kamino" -> listOf(Color(0xFF4F46E5), Color(0xFF6366F1))
-    pos.protocol == "save" -> listOf(Color(0xFF16A34A), Color(0xFF4ADE80))
-    pos.protocol == "hyperliquid" -> listOf(Color(0xFF0F766E), Color(0xFF2DD4BF))
-    pos.protocol == "jupiter-perps" -> listOf(Color(0xFF2CC896), Color(0xFF5AE8B5))
+    pos.protocol == "kamino" -> when {
+        pos.riskLevel == "CRITICAL" -> listOf(Color(0xFFFF5349), Color(0xFFFF7A59))
+        pos.riskLevel == "WARNING" -> listOf(Color(0xFFF59E0B), Color(0xFFFBBF24))
+        else -> listOf(Color(0xFF4F46E5), Color(0xFF6366F1))
+    }
+    pos.protocol == "jupiter-perps" -> when {
+        pos.distanceToLiqPct <= 5.0 -> listOf(Color(0xFFFF5349), Color(0xFFFF7A59))
+        pos.distanceToLiqPct <= 12.0 -> listOf(Color(0xFFF59E0B), Color(0xFFFBBF24))
+        else -> listOf(Color(0xFF10B981), Color(0xFF34D399))
+    }
     pos.protocol == "nft-sol" -> listOf(Color(0xFFFF5349), Color(0xFFFF7A59))
-    pos.protocol == "nft-opensea" -> listOf(Color(0xFF2081E2), Color(0xFF60A5FA))
     pos.marketSymbol.equals("SOL", true) -> listOf(Color(0xFF7C3AED), Color(0xFF2DD4BF))
     pos.marketSymbol.equals("USDC", true) -> listOf(Color(0xFF2563EB), Color(0xFF60A5FA))
     pos.marketSymbol.equals("BONK", true) -> listOf(Color(0xFFF59E0B), Color(0xFFFB923C))
@@ -238,27 +248,28 @@ private fun cardGradient(pos: MonitoredPosition): List<Color> = when {
 
 private fun protocolGradient(protocol: String): List<Color> = when (protocol) {
     "kamino" -> listOf(Color(0xFF4F46E5), Color(0xFF6366F1))
-    "jupiter-perps" -> listOf(Color(0xFF2CC896), Color(0xFF5AE8B5))
-    "hyperliquid" -> listOf(Color(0xFF0F766E), Color(0xFF2DD4BF))
+    "jupiter-perps" -> listOf(Color(0xFF10B981), Color(0xFF34D399))
     "nft-sol" -> listOf(Color(0xFFFF5349), Color(0xFFFF7A59))
-    "nft-opensea" -> listOf(Color(0xFF2081E2), Color(0xFF60A5FA))
     "solana-wallet" -> listOf(Color(0xFF7C3AED), Color(0xFF2DD4BF))
     else -> listOf(BrandBlue, BrandBlueLight)
 }
 
 private fun protocolDisplayName(protocol: String): String = when (protocol) {
-    "kamino" -> "Kamino"
+    "kamino" -> "Kamino Lend"
     "jupiter-perps" -> "Jupiter Perps"
-    "hyperliquid" -> "Hyperliquid"
-    "nft-sol" -> "Magic Eden"
-    "nft-opensea" -> "OpenSea"
+    "nft-sol" -> "Magic Eden Listings"
     "solana-wallet" -> "Solana Wallet"
     else -> protocol
 }
 
 private fun cardBarFill(pos: MonitoredPosition): Float = when (pos.protocol) {
-    "nft-sol", "nft-opensea", "solana-wallet" -> (pos.progressScore / 100f).coerceIn(0.20f, 0.95f)
-    else -> (1f - (pos.distanceToLiqPct / 22.0).toFloat()).coerceIn(0.20f, 0.95f)
+    "kamino" -> {
+        val cur = pos.currentLtvPct ?: 0.0
+        val max = (pos.liquidationLtvPct ?: 80.0).coerceAtLeast(1.0)
+        (cur / max).toFloat().coerceIn(0.14f, 0.96f)
+    }
+    "nft-sol", "solana-wallet" -> (pos.progressScore / 100f).coerceIn(0.20f, 0.95f)
+    else -> (1f - (pos.distanceToLiqPct / 22.0).toFloat()).coerceIn(0.20f, 0.96f)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -436,6 +447,7 @@ fun PushPalApp() {
                     return@launch
                 }
                 savedWallet = clean
+                NotificationHelper.clearAlertDedupeForWalletChange()
                 // Pre-enable all newly discovered positions for this wallet so user can toggle any off/on
                 enabledPositionIds = snap.positions.map { it.id }.toSet()
                 hasConfiguredPrefs = false
@@ -635,9 +647,7 @@ fun PushPalApp() {
                                         enabledPositionIds = enabledPositionIds
                                     )
                                 }
-                                if (!isMonitoring) {
-                                    NotificationHelper.showCriticalAlert(context, alert)
-                                }
+                                NotificationHelper.showCriticalAlert(context, alert, force = true)
                                 toastMsg = "Push sent!"
                             } catch (_: Exception) {
                                 toastMsg = "Alert failed"
@@ -804,9 +814,9 @@ private fun SolanaFunnelHeroStage(
             FunnelPreviewItem(
                 glyph = "M",
                 app = "Magic Eden",
-                title = "NFT Floor Watch",
-                metric = "4.30 SOL",
-                fill = 0.72f,
+                title = "Mad Lads #6888 · Listed",
+                metric = "Sale Alert",
+                fill = 0.84f,
                 colors = listOf(Color(0xFFFF5349), Color(0xFFFF7A59))
             ),
             FunnelPreviewItem(
@@ -2469,11 +2479,87 @@ private fun PlayfulPositionCard(
         label = "barFill"
     )
 
+    val isPerp = pos.protocol == "jupiter-perps"
+    val isLend = pos.protocol == "kamino"
+    val isNft = pos.protocol == "nft-sol"
+
+    // Crisp status badge right next to the position title
+    val badgeText: String?
+    val badgeBg: Color
+    val badgeFg: Color
+    when {
+        isPerp -> {
+            val isLong = pos.side.equals("long", true)
+            badgeText = "${pos.side.uppercase()} ${"%.1f".format(pos.leverage)}×"
+            badgeBg = if (isLong) MintBg else Color(0xFFFFE4E2)
+            badgeFg = if (isLong) MintText else CoralAlert
+        }
+        isLend -> {
+            val hf = pos.healthFactor
+            badgeText = "HF ${"%.2f".format(hf)}"
+            badgeBg = when {
+                hf <= 1.15 -> Color(0xFFFFE4E2)
+                hf <= 1.4 -> Color(0xFFFEF3C7)
+                else -> MintBg
+            }
+            badgeFg = when {
+                hf <= 1.15 -> CoralAlert
+                hf <= 1.4 -> Color(0xFFD97706)
+                else -> MintText
+            }
+        }
+        isNft -> {
+            val spread = pos.spreadToFloorPct ?: 99.0
+            val atFloor = (pos.floorPriceSol ?: 0.0) > 0 && spread <= 3.0
+            badgeText = if (atFloor) "AT FLOOR" else "LISTED"
+            badgeBg = if (atFloor) MintBg else Color(0xFFFFEDE8)
+            badgeFg = if (atFloor) MintText else CoralAlert
+        }
+        else -> {
+            val ch = pos.pnlPct
+            badgeText = "${if (ch >= 0) "+" else ""}${"%.1f".format(ch)}%"
+            badgeBg = if (ch >= 0) MintBg else Color(0xFFFFE4E2)
+            badgeFg = if (ch >= 0) MintText else CoralAlert
+        }
+    }
+
+    // Bottom actionable telemetry strip (left + right)
+    val leftMeta: String
+    val leftMetaColor: Color
+    val rightMeta: String
+    when {
+        isPerp -> {
+            val pnlSign = if (pos.pnlUsd >= 0) "+" else "-"
+            leftMeta = "PnL $pnlSign${formatUsd(kotlin.math.abs(pos.pnlUsd))} (${if (pos.pnlPct >= 0) "+" else ""}${"%.1f".format(pos.pnlPct)}%)"
+            leftMetaColor = if (pos.pnlUsd >= 0) MintText else CoralAlert
+            rightMeta = "Mark ${formatUsd(pos.markPriceUsd)} → Liq ${formatUsd(pos.liquidationPriceUsd)}"
+        }
+        isLend -> {
+            leftMeta = "Dep ${formatUsd(pos.collateralUsd)} · Debt ${formatUsd(pos.debtUsd)}"
+            leftMetaColor = InkMuted
+            val liqLtv = pos.liquidationLtvPct ?: 80.0
+            rightMeta = "Liq ${"%.0f".format(liqLtv)}% · ${"%.0f".format(pos.distanceToLiqPct)}% buf"
+        }
+        isNft -> {
+            val fl = pos.floorPriceSol ?: 0.0
+            val sp = pos.spreadToFloorPct ?: 0.0
+            leftMeta = if (fl > 0) "Floor ${"%.2f".format(fl)} SOL · ${if (sp <= 1.5) "At floor" else "+${"%.0f".format(sp)}%"}" else pos.collectionName ?: "Magic Eden"
+            leftMetaColor = InkMuted
+            rightMeta = "Notify on sale"
+        }
+        else -> {
+            val qtyStr = pos.marketLabel.substringBefore("·").trim()
+            leftMeta = qtyStr
+            leftMetaColor = InkMuted
+            rightMeta = formatUsd(pos.markPriceUsd)
+        }
+    }
+
     Surface(
         onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
-            .alpha(if (alertEnabled) 1f else 0.58f)
+            .alpha(if (alertEnabled) 1f else 0.56f)
             .shadow(
                 elevation = 12.dp,
                 shape = RoundedCornerShape(24.dp),
@@ -2483,86 +2569,143 @@ private fun PlayfulPositionCard(
         shape = RoundedCornerShape(24.dp),
         color = CardWhite
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(horizontal = 16.dp, vertical = 15.dp),
+            verticalArrangement = Arrangement.spacedBy(11.dp)
         ) {
-            PlayfulEmblem(pos = pos, sizeDp = 48)
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(9.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(13.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = friendlyName(pos),
-                        fontFamily = RoundedDisplayFont,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.3).sp,
-                        color = InkDark,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
+                PlayfulEmblem(pos = pos, sizeDp = 46)
 
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(if (alertEnabled) BrandBlueSoft else TrackSoft)
-                            .clickable(onClick = onToggleBell),
-                        contentAlignment = Alignment.Center
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = if (alertEnabled) {
-                                Icons.Rounded.NotificationsActive
-                            } else {
-                                Icons.Outlined.NotificationsOff
-                            },
-                            contentDescription = if (alertEnabled) "Alerts On" else "Alerts Muted",
-                            tint = if (alertEnabled) BrandBlue else InkMuted,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            modifier = Modifier.weight(1f).padding(end = 6.dp)
+                        ) {
+                            Text(
+                                text = friendlyName(pos),
+                                fontFamily = ExpressiveDisplayFont,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.3).sp,
+                                color = InkDark,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (badgeText != null) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = badgeBg
+                                ) {
+                                    Text(
+                                        text = badgeText,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                        fontFamily = MonoFont,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = badgeFg
+                                    )
+                                }
+                            }
+                        }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(10.dp)
-                            .clip(CircleShape)
-                            .background(TrackSoft)
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(if (alertEnabled) BrandBlueSoft else TrackSoft)
+                                .clickable(onClick = onToggleBell),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (alertEnabled) {
+                                    Icons.Rounded.NotificationsActive
+                                } else {
+                                    Icons.Outlined.NotificationsOff
+                                },
+                                contentDescription = if (alertEnabled) "Alerts On" else "Alerts Muted",
+                                tint = if (alertEnabled) BrandBlue else InkMuted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .fillMaxHeight()
-                                .fillMaxWidth(fill)
+                                .weight(1f)
+                                .height(9.dp)
                                 .clip(CircleShape)
-                                .background(Brush.horizontalGradient(grad))
+                                .background(TrackSoft)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(fill)
+                                    .clip(CircleShape)
+                                    .background(Brush.horizontalGradient(grad))
+                            )
+                        }
+
+                        Text(
+                            text = friendlyRightValue(pos),
+                            fontFamily = MonoFont,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isPerp && pos.distanceToLiqPct <= 5.0) CoralAlert else InkDark
                         )
                     }
-
-                    Text(
-                        text = friendlyRightValue(pos),
-                        fontFamily = RoundedDisplayFont,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = InkDark
-                    )
                 }
+            }
+
+            // Crisp structured telemetry strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(BgCloud)
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = leftMeta,
+                    fontFamily = MonoFont,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = leftMetaColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = rightMeta,
+                    fontFamily = MonoFont,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = InkMuted,
+                    maxLines = 1
+                )
             }
         }
     }
@@ -2641,6 +2784,7 @@ private fun LightRescueSheet(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
             .navigationBarsPadding()
             .padding(horizontal = 24.dp)
             .padding(bottom = 28.dp),
@@ -2740,25 +2884,66 @@ private fun LightRescueSheet(
 
         Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
             if (isNft) {
-                LightMetricRow("Floor", "${"%.2f".format(pos.markPriceUsd)} ${pos.collateralSymbol}")
-                LightMetricRow("Floor USD", formatUsd(pos.collateralUsd))
-                LightMetricRow("Total Value", formatUsd(pos.sizeUsd))
-                pos.coingeckoRisk?.whaleWarning?.let { LightMetricRow("Collection", it) }
+                val ask = pos.listedPriceSol ?: pos.markPriceUsd
+                val fl = pos.floorPriceSol ?: 0.0
+                val sp = pos.spreadToFloorPct ?: 0.0
+                LightMetricRow("Alert Trigger", "Instant push when sold", BrandBlue)
+                LightMetricRow("Listed Ask", "${"%.2f".format(ask)} SOL (${formatUsd(pos.sizeUsd)})")
+                if (fl > 0) {
+                    LightMetricRow("Collection Floor", "${"%.2f".format(fl)} SOL")
+                    LightMetricRow(
+                        "Spread vs Floor",
+                        if (sp <= 1.5) "At Floor" else "+${"%.1f".format(sp)}%",
+                        if (sp <= 3.0) MintText else InkDark
+                    )
+                }
+                pos.collectionName?.let { LightMetricRow("Collection", it) }
+            } else if (pos.protocol == "kamino") {
+                val curLtv = pos.currentLtvPct ?: 0.0
+                val liqLtv = pos.liquidationLtvPct ?: 80.0
+                LightMetricRow(
+                    "Health Factor",
+                    "${"%.2f".format(pos.healthFactor)}",
+                    if (pos.healthFactor <= 1.2) CoralAlert else MintText
+                )
+                LightMetricRow("LTV / Liq LTV", "${"%.1f".format(curLtv)}% / ${"%.0f".format(liqLtv)}%")
+                LightMetricRow("Deposited", formatUsd(pos.collateralUsd))
+                LightMetricRow("Borrowed", formatUsd(pos.debtUsd), if (pos.debtUsd > 0) InkDark else InkMuted)
+                pos.borrowLimitUsd?.let { LightMetricRow("Borrow Limit", formatUsd(it)) }
+                LightMetricRow("Collateral Mark", formatUsd(pos.markPriceUsd))
+                if (pos.liquidationPriceUsd > 0) {
+                    LightMetricRow("Est. Liq Price", formatUsd(pos.liquidationPriceUsd), CoralAlert)
+                }
+                pos.coingeckoRisk?.let { cg ->
+                    LightMetricRow("Buffer / Vol", "${"%.1f".format(pos.distanceToLiqPct)}% · ${"%.1f".format(pos.sigmaToLiq)}σ (${"%.1f".format(cg.realizedVol24hPct)}% 24h)")
+                }
             } else if (isSpot) {
                 LightMetricRow("Price", formatUsd(pos.markPriceUsd))
-                LightMetricRow("Value", formatUsd(pos.sizeUsd))
+                LightMetricRow("Holdings Value", formatUsd(pos.sizeUsd))
                 LightMetricRow(
                     "24h Change",
                     "${if (pos.pnlPct >= 0) "+" else ""}${"%.1f".format(pos.pnlPct)}%",
                     if (pos.pnlPct < 0) CoralAlert else MintText
                 )
             } else {
-                LightMetricRow("Mark", formatUsd(pos.markPriceUsd))
-                LightMetricRow("Liquidation", formatUsd(pos.liquidationPriceUsd), CoralAlert)
-                LightMetricRow("Size", formatUsd(pos.sizeUsd))
-                LightMetricRow("Collateral", formatUsd(pos.collateralUsd))
+                // Rich Jupiter Perps Detail
+                val pnlSign = if (pos.pnlUsd >= 0) "+" else "-"
+                LightMetricRow(
+                    "Position",
+                    "${pos.side.uppercase()} ${"%.1f".format(pos.leverage)}×",
+                    if (pos.side.equals("long", true)) MintText else CoralAlert
+                )
+                LightMetricRow(
+                    "Unrealized PnL",
+                    "$pnlSign${formatUsd(kotlin.math.abs(pos.pnlUsd))} (${if (pos.pnlPct >= 0) "+" else ""}${"%.1f".format(pos.pnlPct)}%)",
+                    if (pos.pnlUsd >= 0) MintText else CoralAlert
+                )
+                LightMetricRow("Entry Price", formatUsd(pos.entryPriceUsd))
+                LightMetricRow("Mark Price", formatUsd(pos.markPriceUsd))
+                LightMetricRow("Liquidation Price", formatUsd(pos.liquidationPriceUsd), CoralAlert)
+                LightMetricRow("Size / Collateral", "${formatUsd(pos.sizeUsd)} / ${formatUsd(pos.collateralUsd)}")
                 pos.coingeckoRisk?.let { cg ->
-                    LightMetricRow("24h Vol", "${"%.1f".format(cg.realizedVol24hPct)}% · ${"%.1f".format(pos.sigmaToLiq)}σ")
+                    LightMetricRow("Liq Buffer / Vol", "${"%.1f".format(pos.distanceToLiqPct)}% · ${"%.1f".format(pos.sigmaToLiq)}σ (${"%.1f".format(cg.realizedVol24hPct)}% 24h)")
                 }
             }
         }

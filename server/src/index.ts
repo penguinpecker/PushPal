@@ -2,7 +2,11 @@ import "dotenv/config";
 import crypto from "node:crypto";
 import cors from "cors";
 import express from "express";
-import { buildWalletSnapshot } from "./protocols.js";
+import {
+  buildWalletSnapshot,
+  checkRecentNftSale,
+  filterEnabledPositions,
+} from "./protocols.js";
 import { isFcmConfigured, sendFcmAlert } from "./fcm.js";
 import type { LiquidationAlertEvent, WalletSnapshot } from "./types.js";
 
@@ -19,6 +23,20 @@ const POLL_INTERVAL_MS = Math.max(
 // Default real live Solana mainnet Jupiter Perps trader discovered during verification
 const DEFAULT_LIVE_WALLET = "AYWAcsgdAfxgEq9T3UYdk3hssyFC8KfHwWm1PS9geFg6";
 
+interface TrackedNftListing {
+  id: string;
+  mint: string;
+  name: string;
+  askSol: number;
+  rescueUrl: string;
+}
+
+interface AlertedPositionState {
+  severity: "WARNING" | "CRITICAL";
+  distanceToLiqPct: number;
+  sentAt: number;
+}
+
 interface SseClient {
   id: string;
   wallet: string;
@@ -26,7 +44,8 @@ interface SseClient {
   enabledApps?: Set<string>;
   enabledPositionIds?: Set<string>;
   res: express.Response;
-  lastAlertSentAt: number;
+  alertedPositions: Map<string, AlertedPositionState>;
+  knownListings: Map<string, TrackedNftListing>;
 }
 
 function parseCsvSet(raw: unknown): Set<string> | undefined {
@@ -203,7 +222,8 @@ app.get("/api/stream", async (req, res) => {
     enabledApps,
     enabledPositionIds,
     res,
-    lastAlertSentAt: 0,
+    alertedPositions: new Map(),
+    knownListings: new Map(),
   };
   sseClients.set(clientId, client);
 
@@ -216,12 +236,80 @@ app.get("/api/stream", async (req, res) => {
       });
       res.write(`event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`);
 
-      const now = Date.now();
-      if (now - client.lastAlertSentAt > 60_000) {
+      // Detect real NFT listing sales on Magic Eden for enabled NFT listings
+      const enabledNow = filterEnabledPositions(
+        snapshot.positions,
+        client.enabledApps,
+        client.enabledPositionIds
+      );
+      const currentListings = new Map<string, TrackedNftListing>();
+      for (const p of enabledNow) {
+        if (p.side === "nft" && p.nftMint) {
+          currentListings.set(p.nftMint, {
+            id: p.id,
+            mint: p.nftMint,
+            name: p.marketSymbol,
+            askSol: p.listedPriceSol ?? p.markPriceUsd,
+            rescueUrl: p.rescueUrl,
+          });
+        }
+      }
+
+      if (client.knownListings.size > 0) {
+        for (const [mint, prev] of client.knownListings.entries()) {
+          if (!currentListings.has(mint)) {
+            const sale = await checkRecentNftSale(client.wallet, mint);
+            if (sale.sold) {
+              const soldPrice = sale.priceSol > 0 ? sale.priceSol : prev.askSol;
+              const saleAlert: LiquidationAlertEvent = {
+                alertId: crypto.randomUUID(),
+                wallet: client.wallet,
+                positionId: prev.id,
+                protocolLabel: "Magic Eden",
+                marketLabel: prev.name,
+                severity: "CRITICAL",
+                title: `NFT Sold! · ${prev.name}`,
+                body: `Sold for ${soldPrice.toFixed(2)} SOL on Magic Eden`,
+                progressScore: 100,
+                distanceToLiqPct: 0,
+                sigmaToLiq: 1,
+                rescueUrl: prev.rescueUrl,
+                createdAt: new Date().toISOString(),
+              };
+              res.write(`event: alert\ndata: ${JSON.stringify(saleAlert)}\n\n`);
+            }
+          }
+        }
+      }
+      client.knownListings = currentListings;
+
+      // State-change deduplicated alerts — NEVER spam the same position repeatedly!
+      const top = snapshot.mostAtRisk;
+      if (top) {
         const alert = maybeBuildAlert(snapshot, client.alertThresholdPct);
-        if (alert) {
-          client.lastAlertSentAt = now;
-          res.write(`event: alert\ndata: ${JSON.stringify(alert)}\n\n`);
+        if (!alert) {
+          // Position recovered cleanly out of danger; re-arm if it drops again later
+          if (top.distanceToLiqPct > client.alertThresholdPct + 1.5) {
+            client.alertedPositions.delete(top.id);
+          }
+        } else {
+          const prev = client.alertedPositions.get(alert.positionId);
+          const escalated =
+            prev !== undefined &&
+            prev.severity === "WARNING" &&
+            alert.severity === "CRITICAL";
+          const worsenedSignificantly =
+            prev !== undefined &&
+            prev.distanceToLiqPct - alert.distanceToLiqPct >= 1.5;
+
+          if (!prev || escalated || worsenedSignificantly) {
+            client.alertedPositions.set(alert.positionId, {
+              severity: alert.severity,
+              distanceToLiqPct: alert.distanceToLiqPct,
+              sentAt: Date.now(),
+            });
+            res.write(`event: alert\ndata: ${JSON.stringify(alert)}\n\n`);
+          }
         }
       }
     } catch (err) {
@@ -288,18 +376,22 @@ app.post("/api/alerts/test", async (req, res) => {
 
     const title = top
       ? top.side === "nft"
-        ? `Floor Alert · ${top.marketSymbol}`
-        : top.side === "spot"
-          ? `Price Move · ${top.marketSymbol}`
-          : `Close to Liq · ${top.marketLabel}`
+        ? `NFT Sold! · ${top.marketSymbol}`
+        : top.side === "lending"
+          ? `Kamino LTV Alert · ${top.marketLabel}`
+          : top.side === "spot"
+            ? `Price Move · ${top.marketSymbol}`
+            : `Close to Liq · ${top.marketLabel}`
       : "PushPal · Alert Test";
 
     const body = top
       ? top.side === "nft"
-        ? `Floor ${top.markPriceUsd.toFixed(2)} SOL ($${top.collateralUsd.toFixed(0)}) on Magic Eden`
-        : top.side === "spot"
-          ? `$${top.markPriceUsd >= 1 ? top.markPriceUsd.toFixed(2) : top.markPriceUsd.toFixed(4)} (${top.pnlPct >= 0 ? "+" : ""}${top.pnlPct.toFixed(1)}% 24h)`
-          : `${top.distanceToLiqPct.toFixed(1)}% to liquidation · Mark $${top.markPriceUsd >= 1 ? top.markPriceUsd.toFixed(2) : top.markPriceUsd.toFixed(4)} → Liq $${top.liquidationPriceUsd >= 1 ? top.liquidationPriceUsd.toFixed(2) : top.liquidationPriceUsd.toFixed(4)}`
+        ? `Listed at ${(top.listedPriceSol ?? top.markPriceUsd).toFixed(2)} SOL · Floor ${(top.floorPriceSol ?? 0).toFixed(2)} SOL on Magic Eden`
+        : top.side === "lending"
+          ? `HF ${top.healthFactor.toFixed(2)} · Dep $${Math.round(top.collateralUsd).toLocaleString()} · Debt $${Math.round(top.debtUsd).toLocaleString()}`
+          : top.side === "spot"
+            ? `$${top.markPriceUsd >= 1 ? top.markPriceUsd.toFixed(2) : top.markPriceUsd.toFixed(4)} (${top.pnlPct >= 0 ? "+" : ""}${top.pnlPct.toFixed(1)}% 24h)`
+            : `PnL ${top.pnlUsd >= 0 ? "+" : "-"}$${Math.abs(top.pnlUsd).toFixed(0)} · ${top.distanceToLiqPct.toFixed(1)}% to liq · Mark $${top.markPriceUsd >= 1 ? top.markPriceUsd.toFixed(2) : top.markPriceUsd.toFixed(4)} → Liq $${top.liquidationPriceUsd >= 1 ? top.liquidationPriceUsd.toFixed(2) : top.liquidationPriceUsd.toFixed(4)}`
       : "PushPal alert channel is connected and ready.";
 
     const alert: LiquidationAlertEvent = {

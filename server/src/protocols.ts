@@ -1,6 +1,5 @@
 import {
   WELL_KNOWN_MINTS,
-  fetchHyperliquidData,
   fetchSolanaTokensBatch,
   fetchTokenRiskFromCoinGecko,
   getCoinGeckoConfig,
@@ -30,10 +29,12 @@ interface WalletSplBalance {
   uiAmount: number;
 }
 
-interface WalletNftGroup {
+interface ActiveNftListing {
+  mintAddress: string;
+  name: string;
   collection: string;
   collectionName: string;
-  count: number;
+  askSol: number;
   floorSol: number;
   listedCount: number | null;
 }
@@ -43,6 +44,10 @@ let kaminoReserveCache: {
   map: Map<string, KaminoReserveInfo>;
   expiresAt: number;
 } | null = null;
+const collectionFloorCache = new Map<
+  string,
+  { floorSol: number; listedCount: number | null; expiresAt: number }
+>();
 
 function toNum(v: unknown, fallback = 0): number {
   const n = Number(v);
@@ -226,7 +231,6 @@ async function fetchSolanaWalletBalances(wallet: string): Promise<{
         const mint = info?.mint;
         const ui = toNum(info?.tokenAmount?.uiAmount, 0);
         const decimals = toNum(info?.tokenAmount?.decimals, 0);
-        // Skip NFTs (decimals == 0 and ui == 1) and zero balances
         if (!mint || ui <= 0 || (decimals === 0 && ui <= 1)) continue;
         byMint.set(mint, (byMint.get(mint) || 0) + ui);
       }
@@ -242,68 +246,151 @@ async function fetchSolanaWalletBalances(wallet: string): Promise<{
   }
 }
 
-async function fetchWalletMagicEdenNfts(wallet: string): Promise<WalletNftGroup[]> {
+async function getMagicEdenCollectionFloor(collection: string): Promise<{
+  floorSol: number;
+  listedCount: number | null;
+}> {
+  const hit = collectionFloorCache.get(collection);
+  if (hit && hit.expiresAt > Date.now()) {
+    return { floorSol: hit.floorSol, listedCount: hit.listedCount };
+  }
+  try {
+    const res = await fetch(
+      `https://api-mainnet.magiceden.dev/v2/collections/${encodeURIComponent(collection)}/stats`,
+      { headers: { accept: "application/json", "user-agent": "PushPal/1.0" } }
+    );
+    if (res.ok) {
+      const st = (await res.json()) as Record<string, unknown>;
+      const floorSol = Number((toNum(st.floorPrice, 0) / 1e9).toFixed(3));
+      const listed = toNum(st.listedCount, -1);
+      const val = { floorSol, listedCount: listed >= 0 ? listed : null };
+      collectionFloorCache.set(collection, {
+        ...val,
+        expiresAt: Date.now() + 60_000,
+      });
+      return val;
+    }
+  } catch {
+    // ignore
+  }
+  return { floorSol: 0, listedCount: null };
+}
+
+/**
+ * Fetches ONLY actively LISTED NFTs for sale on Magic Eden for this wallet,
+ * so users get instant push alerts when their listed NFT sells!
+ */
+async function fetchWalletActiveNftListings(
+  wallet: string
+): Promise<ActiveNftListing[]> {
   if (!isSolanaAddress(wallet)) return [];
   try {
     const res = await fetch(
-      `https://api-mainnet.magiceden.dev/v2/wallets/${encodeURIComponent(wallet)}/tokens?limit=30`,
+      `https://api-mainnet.magiceden.dev/v2/wallets/${encodeURIComponent(wallet)}/tokens?listStatus=listed&limit=20`,
       { headers: { accept: "application/json", "user-agent": "PushPal/1.0" } }
     );
     if (!res.ok) return [];
     const tokens = (await res.json()) as Array<{
+      mintAddress?: string;
+      name?: string;
       collection?: string;
       collectionName?: string;
-      name?: string;
+      listStatus?: string;
+      price?: number;
     }>;
     if (!Array.isArray(tokens) || tokens.length === 0) return [];
 
-    const grouped = new Map<string, { name: string; count: number }>();
-    for (const t of tokens) {
-      const sym = (t.collection || "").trim();
-      if (!sym) continue;
-      const existing = grouped.get(sym);
-      if (existing) {
-        existing.count += 1;
-      } else {
-        grouped.set(sym, {
-          name: (t.collectionName || sym.replace(/_/g, " ")).trim(),
-          count: 1,
-        });
-      }
-    }
+    // Strictly keep ONLY actively listed NFTs with a real ask price
+    const listedOnly = tokens
+      .filter(
+        (t) =>
+          t.listStatus === "listed" &&
+          typeof t.mintAddress === "string" &&
+          t.mintAddress.length >= 32 &&
+          toNum(t.price, 0) > 0
+      )
+      .slice(0, 10);
 
-    const topCollections = Array.from(grouped.entries()).slice(0, 4);
-    const statsList = await Promise.all(
-      topCollections.map(async ([collection, info]) => {
-        try {
-          const sr = await fetch(
-            `https://api-mainnet.magiceden.dev/v2/collections/${encodeURIComponent(collection)}/stats`,
-            { headers: { accept: "application/json", "user-agent": "PushPal/1.0" } }
-          );
-          if (!sr.ok) return null;
-          const st = (await sr.json()) as Record<string, unknown>;
-          const floorSol = toNum(st.floorPrice, 0) / 1e9;
-          if (floorSol <= 0) return null;
-          const listed = toNum(st.listedCount, -1);
-          return {
-            collection,
-            collectionName: info.name,
-            count: info.count,
-            floorSol: Number(floorSol.toFixed(2)),
-            listedCount: listed >= 0 ? listed : null,
-          } as WalletNftGroup;
-        } catch {
-          return null;
-        }
-      })
+    if (listedOnly.length === 0) return [];
+
+    const uniqueCollections = Array.from(
+      new Set(listedOnly.map((t) => (t.collection || "").trim()).filter(Boolean))
     );
+    const floorEntries = await Promise.all(
+      uniqueCollections.map(async (col) => [col, await getMagicEdenCollectionFloor(col)] as const)
+    );
+    const floorMap = new Map(floorEntries);
 
-    return statsList
-      .filter((x): x is WalletNftGroup => x !== null)
-      .sort((a, b) => b.floorSol * b.count - a.floorSol * a.count);
+    return listedOnly
+      .map((t) => {
+        const col = (t.collection || "").trim();
+        const stats = col ? floorMap.get(col) : undefined;
+        const askSol = Number(toNum(t.price, 0).toFixed(3));
+        const colName = (
+          t.collectionName ||
+          col.replace(/_/g, " ") ||
+          "Solana NFT"
+        ).trim();
+        const nftName = (t.name || colName).trim();
+        return {
+          mintAddress: t.mintAddress!,
+          name: nftName,
+          collection: col || "solana_nft",
+          collectionName: colName,
+          askSol,
+          floorSol: stats?.floorSol || 0,
+          listedCount: stats?.listedCount ?? null,
+        };
+      })
+      .sort((a, b) => {
+        // Closest to floor (highest chance to sell soon) first
+        const spreadA = a.floorSol > 0 ? (a.askSol - a.floorSol) / a.floorSol : 99;
+        const spreadB = b.floorSol > 0 ? (b.askSol - b.floorSol) / b.floorSol : 99;
+        return spreadA - spreadB;
+      });
   } catch {
     return [];
   }
+}
+
+/**
+ * Checks recent Magic Eden sale activities (buyNow) for a wallet to confirm an NFT listing was sold.
+ */
+export async function checkRecentNftSale(
+  wallet: string,
+  mintAddress: string
+): Promise<{ sold: boolean; priceSol: number; signature?: string }> {
+  if (!isSolanaAddress(wallet)) return { sold: false, priceSol: 0 };
+  try {
+    const res = await fetch(
+      `https://api-mainnet.magiceden.dev/v2/wallets/${encodeURIComponent(wallet)}/activities?limit=12`,
+      { headers: { accept: "application/json", "user-agent": "PushPal/1.0" } }
+    );
+    if (!res.ok) return { sold: false, priceSol: 0 };
+    const acts = (await res.json()) as Array<{
+      type?: string;
+      tokenMint?: string;
+      seller?: string;
+      price?: number;
+      signature?: string;
+    }>;
+    const match = acts.find(
+      (a) =>
+        a.type === "buyNow" &&
+        a.tokenMint === mintAddress &&
+        a.seller === wallet
+    );
+    if (match) {
+      return {
+        sold: true,
+        priceSol: toNum(match.price, 0),
+        signature: match.signature,
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return { sold: false, priceSol: 0 };
 }
 
 export function filterEnabledPositions(
@@ -322,12 +409,10 @@ export function filterEnabledPositions(
 }
 
 /**
- * 100% REAL WALLET-OWNED ON-CHAIN DATA ONLY — ZERO fake/simulated/unrelated positions.
- * Discovers real positions owned by `wallet` across:
- *   - Jupiter Perps
- *   - Kamino Lending (all mainnet markets)
- *   - Hyperliquid Perps (0x wallets)
- *   - Magic Eden NFTs owned by wallet (live floor prices)
+ * 100% REAL SOLANA WALLET-OWNED ON-CHAIN DATA ONLY:
+ *   - Jupiter Perps (rich live perp telemetry: side, leverage, size, entry/mark/liq, PnL, σ)
+ *   - Kamino Lending (rich live lending telemetry: LTV vs liq LTV, health factor, deposited, debt, borrow limit)
+ *   - Magic Eden Active NFT Listings ONLY (ask vs live floor, spread, instant sale alerts when sold)
  *   - Solana Wallet Spot Holdings (SOL + SPL tokens priced via CoinGecko Onchain API)
  */
 export async function buildWalletSnapshot(options: {
@@ -340,19 +425,18 @@ export async function buildWalletSnapshot(options: {
   const positions: MonitoredPosition[] = [];
   const nowIso = new Date().toISOString();
 
-  const [jupRaw, kaminoRaw, reserves, hlData, balances, walletNfts] =
+  const [jupRaw, kaminoRaw, reserves, balances, activeListings] =
     await Promise.all([
       fetchJupiterPerpsPositions(wallet),
       fetchKaminoObligationsAllMarkets(wallet),
       getKaminoReserves(),
-      fetchHyperliquidData(wallet),
       fetchSolanaWalletBalances(wallet),
-      fetchWalletMagicEdenNfts(wallet),
+      fetchWalletActiveNftListings(wallet),
     ]);
 
   // Batch-price SOL + all SPL tokens held by this wallet via CoinGecko Onchain API
   const mintsToPrice = new Set<string>();
-  if (balances.solBalance > 0 || walletNfts.length > 0) {
+  if (balances.solBalance > 0 || activeListings.length > 0) {
     mintsToPrice.add(SOL_MINT);
   }
   for (const b of balances.splBalances) {
@@ -405,7 +489,7 @@ export async function buildWalletSnapshot(options: {
       id: String(raw.positionPubkey || `jup-${marketSym}-${side}`),
       protocol: "jupiter-perps",
       protocolLabel: "Jupiter Perps",
-      marketLabel: `${marketSym}-PERP ${side.toUpperCase()} ${leverage.toFixed(1)}x`,
+      marketLabel: `${marketSym}-PERP · ${side.toUpperCase()} ${leverage.toFixed(1)}×`,
       side,
       isLiveOnchain: true,
       collateralSymbol: collateralSym,
@@ -415,12 +499,12 @@ export async function buildWalletSnapshot(options: {
       sizeUsd,
       collateralUsd,
       debtUsd: Math.max(0, sizeUsd - collateralUsd),
-      leverage,
+      leverage: Number(leverage.toFixed(1)),
       entryPriceUsd: entryPrice,
       markPriceUsd: markPrice,
       liquidationPriceUsd: liqPrice,
-      pnlUsd,
-      pnlPct,
+      pnlUsd: Number(pnlUsd.toFixed(2)),
+      pnlPct: Number(pnlPct.toFixed(2)),
       healthFactor,
       distanceToLiqPct: Number(distanceToLiqPct.toFixed(2)),
       sigmaToLiq: Number(sigmaToLiq.toFixed(2)),
@@ -433,71 +517,7 @@ export async function buildWalletSnapshot(options: {
     });
   }
 
-  // 2. REAL LIVE Hyperliquid Perps positions (when watching an 0x EVM address)
-  for (const hp of hlData.userPositions) {
-    const coin = String(hp.coin || "ETH");
-    const szi = toNum(hp.szi, 0);
-    if (szi === 0) continue;
-    const side = szi < 0 ? "short" : "long";
-    const entry = toNum(hp.entryPx, 0);
-    const liq = toNum(hp.liquidationPx, 0);
-    const posVal = Math.abs(toNum(hp.positionValue, 0));
-    const margin = toNum(hp.marginUsed, posVal / 10);
-    const mark =
-      coin === "ETH" && hlData.ethMid > 0
-        ? hlData.ethMid
-        : coin === "SOL" && hlData.solMid > 0
-          ? hlData.solMid
-          : entry;
-    const dist =
-      liq > 0 && mark > 0
-        ? Math.max(
-            0,
-            side === "long" ? ((mark - liq) / mark) * 100 : ((liq - mark) / mark) * 100
-          )
-        : 25;
-
-    const mint =
-      coin === "SOL"
-        ? SOL_MINT
-        : "7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs";
-    const { risk: cgRisk, endpoints } = await fetchTokenRiskFromCoinGecko(mint, coin);
-    endpoints.forEach((e) => endpointsUsed.add(e));
-
-    const sig = dist / Math.max(1.2, cgRisk.realizedVol24hPct);
-    positions.push({
-      id: `hl-${coin}-${side}`,
-      protocol: "hyperliquid",
-      protocolLabel: "Hyperliquid",
-      marketLabel: `${coin}-PERP ${side.toUpperCase()}`,
-      side,
-      isLiveOnchain: true,
-      collateralSymbol: "USDC",
-      collateralMint: USDC_MINT,
-      marketSymbol: coin,
-      marketMint: mint,
-      sizeUsd: posVal,
-      collateralUsd: margin,
-      debtUsd: Math.max(0, posVal - margin),
-      leverage: margin > 0 ? Number((posVal / margin).toFixed(1)) : 1,
-      entryPriceUsd: entry,
-      markPriceUsd: mark,
-      liquidationPriceUsd: liq,
-      pnlUsd: toNum(hp.unrealizedPnl, 0),
-      pnlPct: margin > 0 ? (toNum(hp.unrealizedPnl, 0) / margin) * 100 : 0,
-      healthFactor: Number((1 + dist / 20).toFixed(2)),
-      distanceToLiqPct: Number(dist.toFixed(2)),
-      sigmaToLiq: Number(sig.toFixed(2)),
-      progressScore: distanceToProgress(dist),
-      riskLevel: classifyRisk(dist, sig),
-      rescueUrl: `https://app.hyperliquid.xyz/trade/${coin}`,
-      rescueLabel: "Manage on Hyperliquid",
-      coingeckoRisk: cgRisk,
-      updatedAt: nowIso,
-    });
-  }
-
-  // 3. REAL LIVE Kamino Lending obligations across all Kamino mainnet markets
+  // 2. REAL LIVE Kamino Lending obligations across all Kamino mainnet markets
   for (const ob of kaminoRaw) {
     const stats = (ob.refreshedStats as Record<string, unknown>) || {};
     const depositedUsd = toNum(stats.userTotalDeposit, 0);
@@ -518,18 +538,33 @@ export async function buildWalletSnapshot(options: {
     const deposits = Array.isArray(state.deposits)
       ? (state.deposits as Array<Record<string, unknown>>)
       : [];
+    const borrows = Array.isArray(state.borrows)
+      ? (state.borrows as Array<Record<string, unknown>>)
+      : [];
+
     const primaryDep = deposits.find(
       (d) =>
         typeof d.depositReserve === "string" &&
         d.depositReserve !== "11111111111111111111111111111111"
     );
-    const reserveInfo =
+    const primaryBorrow = borrows.find(
+      (b) =>
+        typeof b.borrowReserve === "string" &&
+        b.borrowReserve !== "11111111111111111111111111111111"
+    );
+
+    const depReserve =
       primaryDep && typeof primaryDep.depositReserve === "string"
         ? reserves.get(primaryDep.depositReserve)
         : undefined;
+    const borrowReserve =
+      primaryBorrow && typeof primaryBorrow.borrowReserve === "string"
+        ? reserves.get(primaryBorrow.borrowReserve)
+        : undefined;
 
-    const collMint = reserveInfo?.liquidityTokenMint || SOL_MINT;
-    const collSym = reserveInfo?.liquidityToken || "SOL";
+    const collMint = depReserve?.liquidityTokenMint || SOL_MINT;
+    const collSym = depReserve?.liquidityToken || "SOL";
+    const borrowSym = borrowReserve?.liquidityToken || (borrowedUsd > 0 ? "USDC" : "");
 
     const { risk: cgRisk, endpoints } = await fetchTokenRiskFromCoinGecko(
       collMint,
@@ -544,32 +579,36 @@ export async function buildWalletSnapshot(options: {
         : 100;
 
     const markPrice = cgRisk.priceUsd;
-    const liqPrice = markPrice * (1 - distanceToLiqPct / 100);
+    const liqPrice = borrowedUsd > 0 ? markPrice * (1 - distanceToLiqPct / 100) : 0;
     const sigmaToLiq = distanceToLiqPct / Math.max(1.2, cgRisk.realizedVol24hPct);
     const progressScore = distanceToProgress(distanceToLiqPct);
     const riskLevel = classifyRisk(distanceToLiqPct, sigmaToLiq);
+    const currentLtvPct = Number((currentLtv * 100).toFixed(1));
+    const liquidationLtvPct = Number((liqLtv * 100).toFixed(0));
+
+    const pairTitle = borrowSym ? `${collSym} / ${borrowSym}` : collSym;
 
     positions.push({
       id: String(ob.obligationAddress || `kamino-${positions.length}`),
       protocol: "kamino",
-      protocolLabel: "Kamino",
-      marketLabel: `${collSym} · LTV ${(currentLtv * 100).toFixed(1)}% / ${(liqLtv * 100).toFixed(0)}%`,
+      protocolLabel: "Kamino Lend",
+      marketLabel: `${pairTitle} · LTV ${currentLtvPct}% / ${liquidationLtvPct}%`,
       side: "lending",
       isLiveOnchain: true,
       collateralSymbol: collSym,
       collateralMint: collMint,
       marketSymbol: collSym,
       marketMint: collMint,
-      sizeUsd: depositedUsd,
-      collateralUsd: depositedUsd,
-      debtUsd: borrowedUsd,
+      sizeUsd: Number(depositedUsd.toFixed(2)),
+      collateralUsd: Number(depositedUsd.toFixed(2)),
+      debtUsd: Number(borrowedUsd.toFixed(2)),
       leverage:
         depositedUsd > borrowedUsd
-          ? depositedUsd / Math.max(1, depositedUsd - borrowedUsd)
+          ? Number((depositedUsd / Math.max(1, depositedUsd - borrowedUsd)).toFixed(2))
           : 1,
       entryPriceUsd: markPrice,
       markPriceUsd: markPrice,
-      liquidationPriceUsd: liqPrice,
+      liquidationPriceUsd: Number(liqPrice.toFixed(4)),
       pnlUsd: 0,
       pnlPct: 0,
       healthFactor: Number(healthFactor.toFixed(2)),
@@ -581,61 +620,87 @@ export async function buildWalletSnapshot(options: {
       rescueLabel: "Repay on Kamino",
       coingeckoRisk: cgRisk,
       updatedAt: nowIso,
+      currentLtvPct,
+      liquidationLtvPct,
+      borrowLimitUsd: Number(liqLimitUsd.toFixed(2)),
+      borrowSymbol: borrowSym || undefined,
     });
   }
 
-  // 4. REAL LIVE Magic Eden NFTs owned by this wallet
-  for (const nft of walletNfts) {
-    const floorUsd = solUsdPrice > 0 ? nft.floorSol * solUsdPrice : 0;
-    const totalUsd = floorUsd * nft.count;
+  // 3. REAL LIVE Magic Eden ACTIVE NFT LISTINGS ONLY (Sale Alert Monitoring!)
+  for (const item of activeListings) {
+    const askUsd = solUsdPrice > 0 ? item.askSol * solUsdPrice : 0;
+    const spreadPct =
+      item.floorSol > 0
+        ? Number((((item.askSol - item.floorSol) / item.floorSol) * 100).toFixed(1))
+        : 0;
+    // Higher progressScore = closer to floor = higher likelihood of imminent sale!
+    const proximityScore =
+      item.floorSol > 0 ? Math.round(clamp(96 - Math.max(0, spreadPct) * 1.1, 22, 96)) : 60;
+    const riskLevel: RiskLevel =
+      spreadPct <= 3 ? "CRITICAL" : spreadPct <= 12 ? "WARNING" : "WATCH";
+    const spreadTag =
+      item.floorSol > 0
+        ? spreadPct <= 1.5
+          ? "At Floor"
+          : `+${spreadPct.toFixed(0)}% vs floor`
+        : "Listed";
+
     positions.push({
-      id: `nft-${nft.collection}`,
+      id: `nft-listing-${item.mintAddress}`,
       protocol: "nft-sol",
-      protocolLabel: "Magic Eden",
-      marketLabel: `${nft.collectionName}${nft.count > 1 ? ` ×${nft.count}` : ""} · ${nft.floorSol.toFixed(2)} SOL`,
+      protocolLabel: "Magic Eden Listing",
+      marketLabel: `${item.collectionName} · Ask ${item.askSol.toFixed(2)} SOL · ${spreadTag}`,
       side: "nft",
       isLiveOnchain: true,
       collateralSymbol: "SOL",
       collateralMint: SOL_MINT,
-      marketSymbol: nft.collectionName.length > 22 ? `${nft.collectionName.slice(0, 20)}…` : nft.collectionName,
-      marketMint: nft.collection,
-      sizeUsd: Number(totalUsd.toFixed(2)),
-      collateralUsd: Number(floorUsd.toFixed(2)),
+      marketSymbol: item.name,
+      marketMint: item.mintAddress,
+      sizeUsd: Number(askUsd.toFixed(2)),
+      collateralUsd: Number(
+        (solUsdPrice > 0 ? item.floorSol * solUsdPrice : 0).toFixed(2)
+      ),
       debtUsd: 0,
-      leverage: nft.count,
-      entryPriceUsd: nft.floorSol,
-      markPriceUsd: nft.floorSol,
-      liquidationPriceUsd: 0,
+      leverage: 1,
+      entryPriceUsd: item.floorSol,
+      markPriceUsd: item.askSol,
+      liquidationPriceUsd: item.floorSol,
       pnlUsd: 0,
-      pnlPct: 0,
+      pnlPct: spreadPct,
       healthFactor: 1,
-      distanceToLiqPct: 0,
+      distanceToLiqPct: Math.max(0, spreadPct),
       sigmaToLiq: 1,
-      progressScore: Math.round(clamp(55 + Math.min(35, nft.floorSol * 6), 25, 92)),
-      riskLevel: "WATCH",
-      rescueUrl: `https://magiceden.io/marketplace/${nft.collection}`,
-      rescueLabel: "Open on Magic Eden",
+      progressScore: proximityScore,
+      riskLevel,
+      rescueUrl: `https://magiceden.io/item-details/${item.mintAddress}`,
+      rescueLabel: "View Listing on Magic Eden",
       coingeckoRisk: {
-        mint: nft.collection,
-        symbol: nft.collectionName,
-        priceUsd: Number(floorUsd.toFixed(2)),
-        priceChange24hPct: 0,
+        mint: item.mintAddress,
+        symbol: item.name,
+        priceUsd: Number(askUsd.toFixed(2)),
+        priceChange24hPct: spreadPct,
         realizedVol24hPct: 0,
         anomalousTradesCount: 0,
         largestSellTvlPct: 0,
         poolAddress: null,
         poolReserveUsd: 0,
         whaleWarning:
-          nft.listedCount !== null
-            ? `${nft.count} held · ${nft.listedCount} listed`
-            : `${nft.count} held in wallet`,
+          item.floorSol > 0
+            ? `Floor ${item.floorSol.toFixed(2)} SOL${item.listedCount !== null ? ` · ${item.listedCount} listed` : ""}`
+            : "Active sale alert armed",
         sparkline: [],
       },
       updatedAt: nowIso,
+      listedPriceSol: item.askSol,
+      floorPriceSol: item.floorSol,
+      spreadToFloorPct: spreadPct,
+      nftMint: item.mintAddress,
+      collectionName: item.collectionName,
     });
   }
 
-  // 5. REAL LIVE Solana Wallet Spot Holdings (SOL + SPL tokens priced via CoinGecko Onchain API)
+  // 4. REAL LIVE Solana Wallet Spot Holdings (SOL + SPL tokens priced via CoinGecko Onchain API)
   const rawHoldings: Array<{
     mint: string;
     symbol: string;
@@ -667,7 +732,7 @@ export async function buildWalletSnapshot(options: {
     const info = batchRes.tokens.get(b.mint);
     if (!info || info.priceUsd <= 0) continue;
     const val = b.uiAmount * info.priceUsd;
-    if (val < 2) continue; // skip dust
+    if (val < 2) continue;
     rawHoldings.push({
       mint: b.mint,
       symbol: info.symbol,
@@ -682,7 +747,6 @@ export async function buildWalletSnapshot(options: {
   rawHoldings.sort((a, b) => b.valueUsd - a.valueUsd);
   const topHoldings = rawHoldings.slice(0, 6);
 
-  // Enrich top 3 holdings with full CoinGecko hourly OHLCV sparklines & realized vol
   const sparkMap = new Map<string, Awaited<ReturnType<typeof fetchTokenRiskFromCoinGecko>>>();
   await Promise.all(
     topHoldings.slice(0, 3).map(async (h) => {
@@ -759,7 +823,7 @@ export async function buildWalletSnapshot(options: {
     });
   }
 
-  // Sort: real leveraged/lending liquidation risk first, then wallet NFTs, then spot tokens by USD size
+  // Sort: Perps -> Kamino Lending -> Active NFT Listings -> Spot Tokens
   const priority = (side: string) => {
     if (side === "long" || side === "short") return 0;
     if (side === "lending") return 1;
@@ -770,11 +834,10 @@ export async function buildWalletSnapshot(options: {
     const pa = priority(a.side);
     const pb = priority(b.side);
     if (pa !== pb) return pa - pb;
-    if (pa <= 1) return a.distanceToLiqPct - b.distanceToLiqPct;
+    if (pa <= 2) return a.distanceToLiqPct - b.distanceToLiqPct;
     return b.sizeUsd - a.sizeUsd;
   });
 
-  // Compute live notification summary strictly over enabled positions (if user toggled specific apps/positions)
   const watched = filterEnabledPositions(
     positions,
     options.enabledApps,
@@ -787,18 +850,22 @@ export async function buildWalletSnapshot(options: {
 
   const notificationTitle = mostAtRisk
     ? mostAtRisk.side === "nft"
-      ? `${mostAtRisk.marketSymbol} · ${mostAtRisk.markPriceUsd.toFixed(2)} SOL`
-      : mostAtRisk.side === "spot"
-        ? `${mostAtRisk.marketSymbol} · ${mostAtRisk.pnlPct >= 0 ? "+" : ""}${mostAtRisk.pnlPct.toFixed(1)}%`
-        : `${mostAtRisk.marketSymbol} · ${mostAtRisk.distanceToLiqPct.toFixed(1)}% to liq`
+      ? `Listed · ${mostAtRisk.marketSymbol} (${(mostAtRisk.listedPriceSol ?? mostAtRisk.markPriceUsd).toFixed(2)} SOL)`
+      : mostAtRisk.side === "lending"
+        ? `Kamino · LTV ${mostAtRisk.currentLtvPct ?? 0}% / ${mostAtRisk.liquidationLtvPct ?? 80}%`
+        : mostAtRisk.side === "spot"
+          ? `${mostAtRisk.marketSymbol} · ${mostAtRisk.pnlPct >= 0 ? "+" : ""}${mostAtRisk.pnlPct.toFixed(1)}%`
+          : `${mostAtRisk.marketSymbol} ${mostAtRisk.side.toUpperCase()} ${mostAtRisk.leverage}× · ${mostAtRisk.distanceToLiqPct.toFixed(1)}% to liq`
     : "PushPal · Watching";
 
   const notificationBody = mostAtRisk
     ? mostAtRisk.side === "nft"
-      ? `Magic Eden floor · $${mostAtRisk.collateralUsd.toFixed(0)}`
-      : mostAtRisk.side === "spot"
-        ? `Price $${mostAtRisk.markPriceUsd >= 1 ? mostAtRisk.markPriceUsd.toFixed(2) : mostAtRisk.markPriceUsd.toFixed(4)} · Value $${mostAtRisk.sizeUsd.toFixed(0)}`
-        : `Mark $${mostAtRisk.markPriceUsd >= 1 ? mostAtRisk.markPriceUsd.toFixed(2) : mostAtRisk.markPriceUsd.toFixed(4)} → Liq $${mostAtRisk.liquidationPriceUsd >= 1 ? mostAtRisk.liquidationPriceUsd.toFixed(2) : mostAtRisk.liquidationPriceUsd.toFixed(4)}`
+      ? `Floor ${(mostAtRisk.floorPriceSol ?? 0).toFixed(2)} SOL · Sale alert armed`
+      : mostAtRisk.side === "lending"
+        ? `HF ${mostAtRisk.healthFactor.toFixed(2)} · Dep $${Math.round(mostAtRisk.collateralUsd)} · Debt $${Math.round(mostAtRisk.debtUsd)}`
+        : mostAtRisk.side === "spot"
+          ? `$${mostAtRisk.markPriceUsd >= 1 ? mostAtRisk.markPriceUsd.toFixed(2) : mostAtRisk.markPriceUsd.toFixed(4)} · Value $${Math.round(mostAtRisk.sizeUsd)}`
+          : `PnL ${mostAtRisk.pnlUsd >= 0 ? "+" : "-"}$${Math.abs(mostAtRisk.pnlUsd).toFixed(0)} · Mark $${mostAtRisk.markPriceUsd >= 1 ? mostAtRisk.markPriceUsd.toFixed(2) : mostAtRisk.markPriceUsd.toFixed(4)} → Liq $${mostAtRisk.liquidationPriceUsd >= 1 ? mostAtRisk.liquidationPriceUsd.toFixed(2) : mostAtRisk.liquidationPriceUsd.toFixed(4)}`
     : "No alerts active for selected positions.";
 
   return {

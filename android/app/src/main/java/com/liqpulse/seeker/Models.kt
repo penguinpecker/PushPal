@@ -38,7 +38,18 @@ data class MonitoredPosition(
     val riskLevel: String,
     val rescueUrl: String,
     val rescueLabel: String,
-    val coingeckoRisk: CoinGeckoRisk?
+    val coingeckoRisk: CoinGeckoRisk?,
+    // Rich Kamino lending telemetry
+    val currentLtvPct: Double? = null,
+    val liquidationLtvPct: Double? = null,
+    val borrowLimitUsd: Double? = null,
+    val borrowSymbol: String? = null,
+    // Rich Magic Eden active listing telemetry
+    val listedPriceSol: Double? = null,
+    val floorPriceSol: Double? = null,
+    val spreadToFloorPct: Double? = null,
+    val nftMint: String? = null,
+    val collectionName: String? = null
 )
 
 data class WalletSnapshot(
@@ -55,6 +66,7 @@ data class WalletSnapshot(
 
 data class LiquidationAlert(
     val alertId: String,
+    val positionId: String,
     val severity: String,
     val title: String,
     val body: String,
@@ -65,10 +77,21 @@ data class LiquidationAlert(
 )
 
 object PulseParsers {
+    private fun optNullableDouble(obj: JSONObject, key: String): Double? {
+        if (!obj.has(key) || obj.isNull(key)) return null
+        val v = obj.optDouble(key, Double.NaN)
+        return if (v.isNaN()) null else v
+    }
+
+    private fun optNullableString(obj: JSONObject, key: String): String? {
+        if (!obj.has(key) || obj.isNull(key)) return null
+        return obj.optString(key, "").takeIf { it.isNotBlank() && it != "null" }
+    }
+
     private fun parsePosition(p: JSONObject, fallbackIndex: Int): MonitoredPosition {
         val cgObj = p.optJSONObject("coingeckoRisk")
         val cgRisk = if (cgObj != null) {
-            val warn = cgObj.optString("whaleWarning", "").takeIf { it.isNotBlank() && it != "null" }
+            val warn = optNullableString(cgObj, "whaleWarning")
             val sparkArr = cgObj.optJSONArray("sparkline")
             val spark = mutableListOf<Double>()
             if (sparkArr != null) {
@@ -114,7 +137,16 @@ object PulseParsers {
             riskLevel = p.optString("riskLevel", "WATCH"),
             rescueUrl = p.optString("rescueUrl", "https://jup.ag"),
             rescueLabel = p.optString("rescueLabel", "Open"),
-            coingeckoRisk = cgRisk
+            coingeckoRisk = cgRisk,
+            currentLtvPct = optNullableDouble(p, "currentLtvPct"),
+            liquidationLtvPct = optNullableDouble(p, "liquidationLtvPct"),
+            borrowLimitUsd = optNullableDouble(p, "borrowLimitUsd"),
+            borrowSymbol = optNullableString(p, "borrowSymbol"),
+            listedPriceSol = optNullableDouble(p, "listedPriceSol"),
+            floorPriceSol = optNullableDouble(p, "floorPriceSol"),
+            spreadToFloorPct = optNullableDouble(p, "spreadToFloorPct"),
+            nftMint = optNullableString(p, "nftMint"),
+            collectionName = optNullableString(p, "collectionName")
         )
     }
 
@@ -149,6 +181,7 @@ object PulseParsers {
         val obj = JSONObject(raw)
         return LiquidationAlert(
             alertId = obj.optString("alertId", System.currentTimeMillis().toString()),
+            positionId = obj.optString("positionId", obj.optString("title", "default-pos")),
             severity = obj.optString("severity", "WARNING"),
             title = obj.optString("title", "PushPal Alert"),
             body = obj.optString("body", "Position update"),

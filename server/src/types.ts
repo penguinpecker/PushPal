@@ -58,6 +58,17 @@ export interface MonitoredPosition {
   rescueLabel: string;
   coingeckoRisk: CoinGeckoTokenRisk | null;
   updatedAt: string;
+  /** Kamino lending structured telemetry */
+  currentLtvPct?: number;
+  liquidationLtvPct?: number;
+  borrowLimitUsd?: number;
+  borrowSymbol?: string;
+  /** Magic Eden active NFT listing structured telemetry (ONLY listed NFTs) */
+  listedPriceSol?: number;
+  floorPriceSol?: number;
+  spreadToFloorPct?: number;
+  nftMint?: string;
+  collectionName?: string;
 }
 
 export interface WalletSnapshot {
