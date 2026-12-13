@@ -50,9 +50,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -107,6 +109,12 @@ private val BrandBlueSoft = Color(0xFFEBF2FF)
 private val MintBg = Color(0xFFDCFCE7)
 private val MintText = Color(0xFF16A34A)
 private val CoralAlert = Color(0xFFFF5349)
+
+private val ExpressiveDisplayFont = FontFamily(
+    Font(R.font.bricolage_semibold, FontWeight.SemiBold),
+    Font(R.font.bricolage_bold, FontWeight.Bold),
+    Font(R.font.bricolage_extrabold, FontWeight.ExtraBold)
+)
 
 private val RoundedDisplayFont = FontFamily(
     Font(R.font.jakarta_regular, FontWeight.Normal),
@@ -499,6 +507,20 @@ fun PushPalApp() {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             walletInput = clip
                             scanError = null
+                        } else {
+                            scanError = "Clipboard is empty — copy a Solana address"
+                        }
+                    },
+                    onPasteAndScan = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
+                        if (!clip.isNullOrBlank()) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            walletInput = clip
+                            scanError = null
+                            scanWallet(clip)
+                        } else {
+                            scanError = "Copy a Solana wallet address to clipboard first"
                         }
                     },
                     onBack = { currentScreen = AppScreen.HOME },
@@ -733,10 +755,10 @@ private fun PushPalSplashScreen() {
 
             Text(
                 text = "PushPal",
-                fontFamily = RoundedDisplayFont,
-                fontSize = 32.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.9).sp,
+                fontFamily = ExpressiveDisplayFont,
+                fontSize = 36.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-1.1).sp,
                 color = InkDark
             )
         }
@@ -758,7 +780,8 @@ private data class FunnelPreviewItem(
 @Composable
 private fun SolanaFunnelHeroStage(
     activeIndex: Int,
-    isScanning: Boolean
+    isScanning: Boolean,
+    modifier: Modifier = Modifier
 ) {
     val previews = remember {
         listOf(
@@ -766,15 +789,15 @@ private fun SolanaFunnelHeroStage(
                 glyph = "K",
                 app = "Kamino",
                 title = "Kamino · SOL Vault",
-                metric = "4.2%",
+                metric = "4.2% to liq",
                 fill = 0.80f,
                 colors = listOf(Color(0xFF4F46E5), Color(0xFF6366F1))
             ),
             FunnelPreviewItem(
                 glyph = "J",
                 app = "Jupiter",
-                title = "BTC-PERP · 34x Long",
-                metric = "2.2%",
+                title = "BTC-PERP · 34× Long",
+                metric = "2.2% to liq",
                 fill = 0.90f,
                 colors = listOf(Color(0xFF10B981), Color(0xFF34D399))
             ),
@@ -782,15 +805,15 @@ private fun SolanaFunnelHeroStage(
                 glyph = "M",
                 app = "Magic Eden",
                 title = "NFT Floor Watch",
-                metric = "4.3 SOL",
+                metric = "4.30 SOL",
                 fill = 0.72f,
                 colors = listOf(Color(0xFFFF5349), Color(0xFFFF7A59))
             ),
             FunnelPreviewItem(
                 glyph = "◎",
                 app = "Solana",
-                title = "SOL · Live Watch",
-                metric = "Live",
+                title = "SOL · Price Pulse",
+                metric = "LIVE",
                 fill = 0.66f,
                 colors = listOf(Color(0xFF7C3AED), Color(0xFF2DD4BF))
             )
@@ -798,6 +821,7 @@ private fun SolanaFunnelHeroStage(
     }
 
     val active = previews[activeIndex % previews.size]
+    val nextUp = previews[(activeIndex + 1) % previews.size]
     val accentColor by animateColorAsState(
         targetValue = active.colors.first(),
         animationSpec = tween(420),
@@ -809,23 +833,23 @@ private fun SolanaFunnelHeroStage(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(if (isScanning) 850 else 1600, easing = LinearEasing),
+            animation = tween(if (isScanning) 800 else 1550, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "packetT"
     )
     val bobOffset by inf.animateFloat(
-        initialValue = -3.5f,
-        targetValue = 3.5f,
+        initialValue = -4f,
+        targetValue = 4f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1800, easing = FastOutSlowInEasing),
+            animation = tween(1900, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "bobOffset"
     )
     val hubPulse by inf.animateFloat(
         initialValue = 1f,
-        targetValue = 1.32f,
+        targetValue = 1.38f,
         animationSpec = infiniteRepeatable(
             animation = tween(1350, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Restart
@@ -833,7 +857,7 @@ private fun SolanaFunnelHeroStage(
         label = "hubPulse"
     )
     val hubPulseAlpha by inf.animateFloat(
-        initialValue = 0.28f,
+        initialValue = 0.30f,
         targetValue = 0f,
         animationSpec = infiniteRepeatable(
             animation = tween(1350, easing = FastOutSlowInEasing),
@@ -843,36 +867,37 @@ private fun SolanaFunnelHeroStage(
     )
 
     Surface(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .shadow(
-                elevation = 16.dp,
-                shape = RoundedCornerShape(28.dp),
+                elevation = 18.dp,
+                shape = RoundedCornerShape(30.dp),
                 ambientColor = accentColor.copy(alpha = 0.18f),
                 spotColor = accentColor.copy(alpha = 0.14f)
             ),
-        shape = RoundedCornerShape(28.dp),
+        shape = RoundedCornerShape(30.dp),
         color = CardWhite
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            accentColor.copy(alpha = 0.07f),
+                            accentColor.copy(alpha = 0.08f),
                             CardWhite,
-                            BgCloud.copy(alpha = 0.55f)
+                            BgCloud.copy(alpha = 0.65f)
                         )
                     )
                 )
                 .padding(horizontal = 16.dp, vertical = 18.dp)
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween
             ) {
-                // Row 1: 4 Solana Protocol Source Orbs
+                // Row 1: 4 Jewel-Crisp Solana Protocol Source Orbs
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceEvenly,
@@ -888,30 +913,30 @@ private fun SolanaFunnelHeroStage(
                             ),
                             label = "orbScale$idx"
                         )
+                        val orbColors = if (isCurrent || isScanning) {
+                            item.colors
+                        } else {
+                            item.colors.map { it.copy(alpha = 0.62f) }
+                        }
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Box(
-                                modifier = Modifier.size(50.dp),
+                                modifier = Modifier.size(54.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (isCurrent || isScanning) {
                                     Box(
                                         modifier = Modifier
-                                            .size(50.dp)
+                                            .size(54.dp)
                                             .clip(CircleShape)
-                                            .background(item.colors.first().copy(alpha = 0.18f))
+                                            .background(item.colors.first().copy(alpha = 0.16f))
                                     )
-                                }
-                                val orbColors = if (isCurrent || isScanning) {
-                                    item.colors
-                                } else {
-                                    item.colors.map { it.copy(alpha = 0.65f) }
                                 }
                                 Box(
                                     modifier = Modifier
-                                        .size(42.dp)
+                                        .size(44.dp)
                                         .scale(orbScale)
                                         .clip(CircleShape)
                                         .background(Brush.linearGradient(orbColors)),
@@ -919,9 +944,9 @@ private fun SolanaFunnelHeroStage(
                                 ) {
                                     Text(
                                         text = item.glyph,
-                                        fontFamily = RoundedDisplayFont,
-                                        fontSize = 18.sp,
-                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = ExpressiveDisplayFont,
+                                        fontSize = 19.sp,
+                                        fontWeight = FontWeight.ExtraBold,
                                         color = Color.White
                                     )
                                 }
@@ -937,11 +962,12 @@ private fun SolanaFunnelHeroStage(
                     }
                 }
 
-                // Row 2: Animated Converging Signal Funnel Canvas + Central PushPal Hub
+                // Row 2: Expanded Flowing Signal Funnel Canvas + Central PushPal Hub
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(92.dp),
+                        .weight(1f)
+                        .heightIn(min = 96.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
@@ -949,10 +975,9 @@ private fun SolanaFunnelHeroStage(
                         val h = size.height
                         val startXs = listOf(w * 0.14f, w * 0.38f, w * 0.62f, w * 0.86f)
                         val hubX = w * 0.5f
-                        val hubY = h * 0.52f
+                        val hubY = h * 0.50f
                         val activeIdx = activeIndex % previews.size
 
-                        // Helper to evaluate cubic Bezier point at t
                         fun cubicPoint(
                             p0: Offset,
                             p1: Offset,
@@ -973,7 +998,7 @@ private fun SolanaFunnelHeroStage(
                         startXs.forEachIndexed { idx, sx ->
                             val p0 = Offset(sx, 2.dp.toPx())
                             val p1 = Offset(sx, h * 0.36f)
-                            val p2 = Offset(hubX, h * 0.24f)
+                            val p2 = Offset(hubX, h * 0.22f)
                             val p3 = Offset(hubX, hubY)
 
                             val path = Path().apply {
@@ -984,12 +1009,12 @@ private fun SolanaFunnelHeroStage(
                             drawPath(
                                 path = path,
                                 color = if (isActiveCurve) {
-                                    previews[idx].colors.first().copy(alpha = 0.45f)
+                                    previews[idx].colors.first().copy(alpha = 0.48f)
                                 } else {
                                     ChipIdle
                                 },
                                 style = Stroke(
-                                    width = if (isActiveCurve) 2.4.dp.toPx() else 1.5.dp.toPx(),
+                                    width = if (isActiveCurve) 2.6.dp.toPx() else 1.5.dp.toPx(),
                                     cap = StrokeCap.Round
                                 )
                             )
@@ -999,29 +1024,34 @@ private fun SolanaFunnelHeroStage(
                                 val pt = cubicPoint(p0, p1, p2, p3, t1)
                                 drawCircle(
                                     color = previews[idx].colors.first().copy(alpha = 0.28f),
-                                    radius = 7.dp.toPx(),
+                                    radius = 8.dp.toPx(),
                                     center = pt
                                 )
                                 drawCircle(
                                     color = previews[idx].colors.first(),
-                                    radius = 3.6.dp.toPx(),
+                                    radius = 4.dp.toPx(),
                                     center = pt
                                 )
                             }
                         }
 
-                        // Output beam from PushPal hub down to Live Notification Bar
+                        // Output beam into the live notification stack
                         drawLine(
                             color = accentColor.copy(alpha = 0.55f),
                             start = Offset(hubX, hubY),
                             end = Offset(hubX, h),
-                            strokeWidth = 2.6.dp.toPx(),
+                            strokeWidth = 2.8.dp.toPx(),
                             cap = StrokeCap.Round
                         )
                         val dropY = hubY + (h - hubY) * packetT
                         drawCircle(
+                            color = accentColor.copy(alpha = 0.25f),
+                            radius = 7.dp.toPx(),
+                            center = Offset(hubX, dropY)
+                        )
+                        drawCircle(
                             color = accentColor,
-                            radius = 3.5.dp.toPx(),
+                            radius = 3.8.dp.toPx(),
                             center = Offset(hubX, dropY)
                         )
                     }
@@ -1030,121 +1060,170 @@ private fun SolanaFunnelHeroStage(
                     Box(contentAlignment = Alignment.Center) {
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(44.dp)
                                 .scale(hubPulse)
-                                .clip(RoundedCornerShape(13.dp))
+                                .clip(RoundedCornerShape(15.dp))
                                 .background(accentColor.copy(alpha = hubPulseAlpha))
                         )
                         Image(
                             painter = painterResource(id = R.drawable.ic_pushpal_brand),
                             contentDescription = "PushPal Hub",
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(44.dp)
                                 .shadow(
-                                    elevation = 8.dp,
-                                    shape = RoundedCornerShape(12.dp),
+                                    elevation = 10.dp,
+                                    shape = RoundedCornerShape(14.dp),
                                     ambientColor = BrandBlue.copy(alpha = 0.35f),
                                     spotColor = BrandBlue.copy(alpha = 0.35f)
                                 )
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(14.dp))
                         )
                     }
                 }
 
-                // Row 3: Levitating Animated Live Seeker Notification Bar Preview
-                Surface(
+                // Row 3: Depth-Stacked Live Seeker Notification Bar Preview
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .offset(y = bobOffset.dp)
-                        .shadow(
-                            elevation = 12.dp,
-                            shape = RoundedCornerShape(20.dp),
-                            ambientColor = accentColor.copy(alpha = 0.24f),
-                            spotColor = accentColor.copy(alpha = 0.16f)
-                        ),
-                    shape = RoundedCornerShape(20.dp),
-                    color = CardWhite
+                        .padding(bottom = 8.dp),
+                    contentAlignment = Alignment.TopCenter
                 ) {
-                    AnimatedContent(
-                        targetState = active,
-                        transitionSpec = {
-                            (fadeIn(tween(260)) + slideInVertically(tween(280)) { it / 3 }) togetherWith
-                                (fadeOut(tween(180)) + slideOutVertically(tween(220)) { -it / 3 })
-                        },
-                        label = "notifPreview"
-                    ) { item ->
-                        val animatedFill by animateFloatAsState(
-                            targetValue = item.fill,
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                stiffness = Spring.StiffnessLow
-                            ),
-                            label = "previewFill"
-                        )
+                    // Subtle peeking queued alert behind the active bar
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth(0.92f)
+                            .offset(y = (11 + bobOffset * 0.4f).dp)
+                            .alpha(0.55f),
+                        shape = RoundedCornerShape(20.dp),
+                        color = BgCloud
+                    ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(36.dp)
+                                    .size(34.dp)
                                     .clip(CircleShape)
-                                    .background(Brush.linearGradient(item.colors)),
+                                    .background(Brush.linearGradient(nextUp.colors)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = item.glyph,
-                                    fontFamily = RoundedDisplayFont,
-                                    fontSize = 15.sp,
+                                    text = nextUp.glyph,
+                                    fontFamily = ExpressiveDisplayFont,
+                                    fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White
                                 )
                             }
+                            Text(
+                                text = nextUp.title,
+                                fontFamily = RoundedDisplayFont,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = InkMuted
+                            )
+                        }
+                    }
 
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(7.dp)
+                    // Front Levitating Live Notification Card
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .offset(y = bobOffset.dp)
+                            .shadow(
+                                elevation = 14.dp,
+                                shape = RoundedCornerShape(22.dp),
+                                ambientColor = accentColor.copy(alpha = 0.25f),
+                                spotColor = accentColor.copy(alpha = 0.16f)
+                            ),
+                        shape = RoundedCornerShape(22.dp),
+                        color = CardWhite
+                    ) {
+                        AnimatedContent(
+                            targetState = active,
+                            transitionSpec = {
+                                (fadeIn(tween(260)) + slideInVertically(tween(280)) { it / 3 }) togetherWith
+                                    (fadeOut(tween(180)) + slideOutVertically(tween(220)) { -it / 3 })
+                            },
+                            label = "notifPreview"
+                        ) { item ->
+                            val animatedFill by animateFloatAsState(
+                                targetValue = item.fill,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessLow
+                                ),
+                                label = "previewFill"
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 13.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(Brush.linearGradient(item.colors)),
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        text = item.title,
-                                        fontFamily = RoundedDisplayFont,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = InkDark,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = item.metric,
-                                        fontFamily = MonoFont,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = item.colors.first()
+                                        text = item.glyph,
+                                        fontFamily = ExpressiveDisplayFont,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.White
                                     )
                                 }
 
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(7.dp)
-                                        .clip(CircleShape)
-                                        .background(TrackSoft)
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(7.dp)
                                 ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = item.title,
+                                            fontFamily = ExpressiveDisplayFont,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = InkDark,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = item.metric,
+                                            fontFamily = MonoFont,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = item.colors.first()
+                                        )
+                                    }
+
                                     Box(
                                         modifier = Modifier
-                                            .fillMaxHeight()
-                                            .fillMaxWidth(animatedFill)
+                                            .fillMaxWidth()
+                                            .height(7.dp)
                                             .clip(CircleShape)
-                                            .background(Brush.horizontalGradient(item.colors))
-                                    )
+                                            .background(TrackSoft)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxHeight()
+                                                .fillMaxWidth(animatedFill)
+                                                .clip(CircleShape)
+                                                .background(Brush.horizontalGradient(item.colors))
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1163,6 +1242,7 @@ private fun PasteWalletScreen(
     errorMessage: String?,
     onWalletChange: (String) -> Unit,
     onPasteClick: () -> Unit,
+    onPasteAndScan: () -> Unit,
     onBack: () -> Unit,
     onFindPositions: () -> Unit
 ) {
@@ -1181,12 +1261,31 @@ private fun PasteWalletScreen(
         isValid -> 0
         else -> funnelTick % 3
     }
-    val steps = listOf("1 Paste", "2 Pick", "3 Live Bar")
+    val steps = listOf("Drop Key", "Flip Alerts", "Live Bar")
+    val stageTintColors = listOf(
+        Color(0xFF4F46E5),
+        Color(0xFF10B981),
+        Color(0xFFFF5349),
+        Color(0xFF7C3AED)
+    )
+    val ambientTint by animateColorAsState(
+        targetValue = stageTintColors[funnelTick % stageTintColors.size],
+        animationSpec = tween(600),
+        label = "bgTint"
+    )
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(BgCloud)
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        ambientTint.copy(alpha = 0.09f),
+                        BgCloud,
+                        Color(0xFFEAF0FC)
+                    )
+                )
+            )
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()
@@ -1194,11 +1293,11 @@ private fun PasteWalletScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 22.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+                .padding(horizontal = 20.dp)
+                .padding(top = 14.dp, bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Top bar: PushPal + Solana badge
+            // 1. Top Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1235,18 +1334,18 @@ private fun PasteWalletScreen(
                                 .shadow(
                                     elevation = 8.dp,
                                     shape = RoundedCornerShape(12.dp),
-                                    ambientColor = BrandBlue.copy(alpha = 0.25f),
-                                    spotColor = BrandBlue.copy(alpha = 0.25f)
+                                    ambientColor = BrandBlue.copy(alpha = 0.28f),
+                                    spotColor = BrandBlue.copy(alpha = 0.28f)
                                 )
                                 .clip(RoundedCornerShape(12.dp))
                         )
                     }
                     Text(
                         text = "PushPal",
-                        fontFamily = RoundedDisplayFont,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.5).sp,
+                        fontFamily = ExpressiveDisplayFont,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.7).sp,
                         color = InkDark
                     )
                 }
@@ -1257,7 +1356,7 @@ private fun PasteWalletScreen(
                     color = CardWhite
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -1273,8 +1372,8 @@ private fun PasteWalletScreen(
                         )
                         Text(
                             text = "Solana",
-                            fontFamily = RoundedDisplayFont,
-                            fontSize = 12.sp,
+                            fontFamily = ExpressiveDisplayFont,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             color = InkDark
                         )
@@ -1282,13 +1381,43 @@ private fun PasteWalletScreen(
                 }
             }
 
-            // Fancy Animated Signal Funnel Hero Stage
+            // 2. Bold Expressive Editorial Headline
+            Column(
+                modifier = Modifier.padding(horizontal = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp)
+            ) {
+                Text(
+                    text = "Stay ahead of",
+                    fontFamily = ExpressiveDisplayFont,
+                    fontSize = 36.sp,
+                    lineHeight = 40.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-1.4).sp,
+                    color = InkDark
+                )
+                Text(
+                    text = "liquidation.",
+                    style = TextStyle(
+                        fontFamily = ExpressiveDisplayFont,
+                        fontSize = 36.sp,
+                        lineHeight = 40.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-1.4).sp,
+                        brush = Brush.horizontalGradient(
+                            listOf(BrandBlue, Color(0xFF6366F1), Color(0xFF9333EA))
+                        )
+                    )
+                )
+            }
+
+            // 3. Expanded Kinetic Signal Funnel Stage (fills middle viewport!)
             SolanaFunnelHeroStage(
                 activeIndex = funnelTick,
-                isScanning = isScanning
+                isScanning = isScanning,
+                modifier = Modifier.weight(1f)
             )
 
-            // 3-Step Animated Funnel Strip
+            // 4. 3-Step Kinetic Funnel Strip
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1301,13 +1430,13 @@ private fun PasteWalletScreen(
                         color = if (highlighted) InkDark else CardWhite
                     ) {
                         Box(
-                            modifier = Modifier.padding(vertical = 8.dp),
+                            modifier = Modifier.padding(vertical = 9.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = label,
-                                fontFamily = RoundedDisplayFont,
-                                fontSize = 12.sp,
+                                fontFamily = ExpressiveDisplayFont,
+                                fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = if (highlighted) Color.White else InkMuted
                             )
@@ -1316,177 +1445,221 @@ private fun PasteWalletScreen(
                 }
             }
 
-            // Clean Solana Wallet Paste Card
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "Watch a Solana wallet",
-                    fontFamily = RoundedDisplayFont,
-                    fontSize = 26.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.7).sp,
-                    color = InkDark
-                )
-
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .shadow(
-                            elevation = 14.dp,
-                            shape = RoundedCornerShape(24.dp),
-                            ambientColor = Color(0x16181A20),
-                            spotColor = Color(0x10181A20)
-                        ),
-                    shape = RoundedCornerShape(24.dp),
-                    color = CardWhite
+            // 5. Floating Bottom Wallet Input Dock + Creative Tactile CTA
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .shadow(
+                        elevation = 16.dp,
+                        shape = RoundedCornerShape(28.dp),
+                        ambientColor = Color(0x1A181A20),
+                        spotColor = Color(0x12181A20)
+                    ),
+                shape = RoundedCornerShape(28.dp),
+                color = CardWhite
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedTextField(
-                            value = walletInput,
-                            onValueChange = onWalletChange,
-                            placeholder = {
-                                Text(
-                                    text = "Paste Solana address",
-                                    fontFamily = RoundedDisplayFont,
-                                    fontSize = 15.sp,
-                                    color = InkMuted
+                        Text(
+                            text = "Drop a wallet",
+                            fontFamily = ExpressiveDisplayFont,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.3).sp,
+                            color = InkDark
+                        )
+
+                        Surface(
+                            shape = CircleShape,
+                            color = MintBg
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(MintText)
                                 )
-                            },
-                            singleLine = true,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                            textStyle = LocalTextStyle.current.copy(
-                                fontFamily = MonoFont,
+                                Text(
+                                    text = "No signing",
+                                    fontFamily = RoundedDisplayFont,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MintText
+                                )
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = walletInput,
+                        onValueChange = onWalletChange,
+                        placeholder = {
+                            Text(
+                                text = "Paste public key…",
+                                fontFamily = RoundedDisplayFont,
                                 fontSize = 14.sp,
-                                color = InkDark
-                            ),
-                            trailingIcon = {
-                                if (walletInput.isNotBlank()) {
-                                    IconButton(onClick = { onWalletChange("") }) {
+                                color = InkMuted
+                            )
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        textStyle = LocalTextStyle.current.copy(
+                            fontFamily = MonoFont,
+                            fontSize = 13.sp,
+                            color = InkDark
+                        ),
+                        trailingIcon = {
+                            if (walletInput.isNotBlank()) {
+                                IconButton(onClick = { onWalletChange("") }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Clear",
+                                        tint = InkMuted,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            } else {
+                                Surface(
+                                    modifier = Modifier
+                                        .padding(end = 6.dp)
+                                        .clip(CircleShape)
+                                        .clickable(onClick = onPasteClick),
+                                    shape = CircleShape,
+                                    color = BrandBlueSoft
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Close,
-                                            contentDescription = "Clear",
-                                            tint = InkMuted,
-                                            modifier = Modifier.size(18.dp)
+                                            imageVector = Icons.Rounded.ContentPaste,
+                                            contentDescription = "Paste",
+                                            tint = BrandBlue,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = "Paste",
+                                            fontFamily = ExpressiveDisplayFont,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = BrandBlue
                                         )
                                     }
                                 }
-                            },
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(
-                                onSearch = { if (isValid && !isScanning) onFindPositions() }
-                            ),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = BrandBlue,
-                                unfocusedBorderColor = ChipIdle,
-                                focusedContainerColor = BgCloud,
-                                unfocusedContainerColor = BgCloud
-                            )
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable(onClick = onPasteClick),
-                                shape = CircleShape,
-                                color = BrandBlueSoft
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.ContentPaste,
-                                        contentDescription = "Paste",
-                                        tint = BrandBlue,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Text(
-                                        text = "Paste",
-                                        fontFamily = RoundedDisplayFont,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = BrandBlue
-                                    )
-                                }
                             }
+                        },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(
+                            onSearch = { if (isValid && !isScanning) onFindPositions() }
+                        ),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = BrandBlue,
+                            unfocusedBorderColor = ChipIdle,
+                            focusedContainerColor = BgCloud,
+                            unfocusedContainerColor = BgCloud
+                        )
+                    )
 
-                            Text(
-                                text = "Read-only · No signing",
-                                fontFamily = RoundedDisplayFont,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = InkMuted
+                    errorMessage?.let { err ->
+                        Text(
+                            text = err,
+                            fontFamily = RoundedDisplayFont,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = CoralAlert,
+                            modifier = Modifier.padding(start = 4.dp)
+                        )
+                    }
+
+                    // Expressive Tactile Gradient Pill Button (Always Alive — 1-Tap Paste & Scan OR Scan Live!)
+                    val btnBrush = if (isValid || isScanning) {
+                        Brush.horizontalGradient(listOf(BrandBlue, Color(0xFF4F46E5)))
+                    } else {
+                        Brush.horizontalGradient(listOf(Color(0xFF14161D), Color(0xFF252936)))
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(60.dp)
+                            .shadow(
+                                elevation = 14.dp,
+                                shape = CircleShape,
+                                ambientColor = if (isValid) BrandBlue.copy(alpha = 0.4f) else Color(0x3314161D),
+                                spotColor = if (isValid) BrandBlue.copy(alpha = 0.4f) else Color(0x3314161D)
                             )
+                            .clip(CircleShape)
+                            .background(btnBrush)
+                            .clickable(enabled = !isScanning) {
+                                if (isValid) onFindPositions() else onPasteAndScan()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (isScanning) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    color = Color.White,
+                                    strokeWidth = 2.4.dp
+                                )
+                                Text(
+                                    text = "Scanning Solana…",
+                                    fontFamily = ExpressiveDisplayFont,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = (-0.3).sp,
+                                    color = Color.White
+                                )
+                            } else if (isValid) {
+                                Text(
+                                    text = "Scan Positions",
+                                    fontFamily = ExpressiveDisplayFont,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = (-0.3).sp,
+                                    color = Color.White
+                                )
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Bolt,
+                                    contentDescription = null,
+                                    tint = Color(0xFF4ADE80),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "Paste & Scan",
+                                    fontFamily = ExpressiveDisplayFont,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = (-0.3).sp,
+                                    color = Color.White
+                                )
+                            }
                         }
                     }
-                }
-
-                errorMessage?.let { err ->
-                    Text(
-                        text = err,
-                        fontFamily = RoundedDisplayFont,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = CoralAlert,
-                        modifier = Modifier.padding(start = 4.dp)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.weight(1f, fill = false))
-
-            // Primary Cobalt CTA
-            Button(
-                onClick = onFindPositions,
-                enabled = isValid && !isScanning,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(58.dp)
-                    .shadow(
-                        elevation = if (isValid) 14.dp else 0.dp,
-                        shape = CircleShape,
-                        ambientColor = BrandBlue.copy(alpha = 0.35f),
-                        spotColor = BrandBlue.copy(alpha = 0.35f)
-                    ),
-                shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = BrandBlue,
-                    contentColor = Color.White,
-                    disabledContainerColor = ChipIdle,
-                    disabledContentColor = InkMuted
-                )
-            ) {
-                if (isScanning) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        color = Color.White,
-                        strokeWidth = 2.4.dp
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Text(
-                        text = "Scanning Solana…",
-                        fontFamily = RoundedDisplayFont,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
-                } else {
-                    Text(
-                        text = "Find Positions",
-                        fontFamily = RoundedDisplayFont,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isValid) Color.White else InkMuted
-                    )
                 }
             }
         }
@@ -1562,11 +1735,11 @@ private fun ConfigureAlertsScreen(
                         }
 
                         Text(
-                            text = "Choose Alerts",
-                            fontFamily = RoundedDisplayFont,
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.6).sp,
+                            text = "Flip Your Alerts",
+                            fontFamily = ExpressiveDisplayFont,
+                            fontSize = 25.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.7).sp,
                             color = InkDark
                         )
                     }
@@ -1901,10 +2074,10 @@ private fun PushPalHomeScreen(
                         )
                         Text(
                             text = "PushPal",
-                            fontFamily = RoundedDisplayFont,
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.6).sp,
+                            fontFamily = ExpressiveDisplayFont,
+                            fontSize = 25.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.7).sp,
                             color = InkDark
                         )
                     }
