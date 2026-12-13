@@ -57,8 +57,13 @@ import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Sell
+import androidx.compose.material.icons.rounded.ShowChart
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.ViewAgenda
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -297,6 +302,12 @@ fun PushPalApp() {
         val stored = prefs.getStringSet("enabled_position_ids", null)?.toSet() ?: emptySet()
         mutableStateOf(stored)
     }
+    // Persisted notification categories (live_bar, liquidation, nft_sold, price_moves)
+    val defaultModes = remember { setOf("live_bar", "liquidation", "nft_sold", "price_moves") }
+    var enabledNotifModes by remember {
+        val stored = prefs.getStringSet("enabled_notif_modes", null)?.toSet() ?: defaultModes
+        mutableStateOf(stored)
+    }
     var hasConfiguredPrefs by remember {
         mutableStateOf(prefs.getBoolean("has_configured_prefs", false))
     }
@@ -325,12 +336,18 @@ fun PushPalApp() {
         return positions.filter { it.id in enabledIds }.map { it.protocol }.toSet()
     }
 
-    fun persistAlertConfig(wallet: String, enabledIds: Set<String>, threshold: Float) {
+    fun persistAlertConfig(
+        wallet: String,
+        enabledIds: Set<String>,
+        threshold: Float,
+        modes: Set<String> = enabledNotifModes
+    ) {
         prefs.edit()
             .putString("saved_wallet", wallet.trim())
             .putString("serverUrl", serverUrl.trim())
             .putFloat("threshold", threshold)
             .putStringSet("enabled_position_ids", enabledIds)
+            .putStringSet("enabled_notif_modes", modes)
             .putBoolean("has_configured_prefs", true)
             .apply()
     }
@@ -338,7 +355,8 @@ fun PushPalApp() {
     fun launchMonitor(
         wallet: String = savedWallet,
         enabledIds: Set<String> = enabledPositionIds,
-        positions: List<MonitoredPosition> = snapshot?.positions ?: emptyList()
+        positions: List<MonitoredPosition> = snapshot?.positions ?: emptyList(),
+        modes: Set<String> = enabledNotifModes
     ) {
         if (wallet.isBlank()) return
         val enabledApps = computeEnabledApps(positions, enabledIds)
@@ -349,6 +367,7 @@ fun PushPalApp() {
             putExtra(LiqPulseMonitorService.EXTRA_THRESHOLD, thresholdPct.roundToInt())
             putExtra(LiqPulseMonitorService.EXTRA_APPS, enabledApps.joinToString(","))
             putExtra(LiqPulseMonitorService.EXTRA_POSITIONS, enabledIds.joinToString(","))
+            putExtra(LiqPulseMonitorService.EXTRA_MODES, modes.joinToString(","))
         }
         ContextCompat.startForegroundService(context, intent)
     }
@@ -549,6 +568,7 @@ fun PushPalApp() {
                     wallet = savedWallet,
                     positions = positions,
                     enabledPositionIds = enabledPositionIds,
+                    enabledModes = enabledNotifModes,
                     thresholdPct = thresholdPct,
                     isEditingFromHome = isEditingFromHome,
                     onBack = {
@@ -557,6 +577,14 @@ fun PushPalApp() {
                     onChangeWallet = {
                         walletInput = savedWallet
                         currentScreen = AppScreen.PASTE_WALLET
+                    },
+                    onToggleMode = { mode, enable ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        enabledNotifModes = if (enable) {
+                            enabledNotifModes + mode
+                        } else {
+                            enabledNotifModes - mode
+                        }
                     },
                     onToggleApp = { protocol, enable ->
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -779,7 +807,7 @@ private fun PushPalSplashScreen() {
 // 2. SOLANA-ONLY ANIMATED FUNNEL LANDING & WALLET PASTE SCREEN
 // =====================================================================
 private data class FunnelPreviewItem(
-    val glyph: String,
+    val protocol: String,
     val app: String,
     val title: String,
     val metric: String,
@@ -796,7 +824,7 @@ private fun SolanaFunnelHeroStage(
     val previews = remember {
         listOf(
             FunnelPreviewItem(
-                glyph = "K",
+                protocol = "kamino",
                 app = "Kamino",
                 title = "Kamino · SOL Vault",
                 metric = "4.2% to liq",
@@ -804,7 +832,7 @@ private fun SolanaFunnelHeroStage(
                 colors = listOf(Color(0xFF4F46E5), Color(0xFF6366F1))
             ),
             FunnelPreviewItem(
-                glyph = "J",
+                protocol = "jupiter-perps",
                 app = "Jupiter",
                 title = "BTC-PERP · 34× Long",
                 metric = "2.2% to liq",
@@ -812,15 +840,15 @@ private fun SolanaFunnelHeroStage(
                 colors = listOf(Color(0xFF10B981), Color(0xFF34D399))
             ),
             FunnelPreviewItem(
-                glyph = "M",
+                protocol = "nft-sol",
                 app = "Magic Eden",
                 title = "Mad Lads #6888 · Listed",
                 metric = "Sale Alert",
                 fill = 0.84f,
-                colors = listOf(Color(0xFFFF5349), Color(0xFFFF7A59))
+                colors = listOf(Color(0xFFE11D48), Color(0xFFF43F5E))
             ),
             FunnelPreviewItem(
-                glyph = "◎",
+                protocol = "solana-wallet",
                 app = "Solana",
                 title = "SOL · Price Pulse",
                 metric = "LIVE",
@@ -946,19 +974,9 @@ private fun SolanaFunnelHeroStage(
                                 }
                                 Box(
                                     modifier = Modifier
-                                        .size(44.dp)
                                         .scale(orbScale)
-                                        .clip(CircleShape)
-                                        .background(Brush.linearGradient(orbColors)),
-                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Text(
-                                        text = item.glyph,
-                                        fontFamily = ExpressiveDisplayFont,
-                                        fontSize = 19.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = Color.White
-                                    )
+                                    PlatformLogoBadge(protocol = item.protocol, sizeDp = 44)
                                 }
                             }
                             Text(
@@ -1114,21 +1132,7 @@ private fun SolanaFunnelHeroStage(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(Brush.linearGradient(nextUp.colors)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = nextUp.glyph,
-                                    fontFamily = ExpressiveDisplayFont,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
-                            }
+                            PlatformLogoBadge(protocol = nextUp.protocol, sizeDp = 34)
                             Text(
                                 text = nextUp.title,
                                 fontFamily = RoundedDisplayFont,
@@ -1176,21 +1180,7 @@ private fun SolanaFunnelHeroStage(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(Brush.linearGradient(item.colors)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = item.glyph,
-                                        fontFamily = ExpressiveDisplayFont,
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = Color.White
-                                    )
-                                }
+                                PlatformLogoBadge(protocol = item.protocol, sizeDp = 38)
 
                                 Column(
                                     modifier = Modifier.weight(1f),
@@ -1684,10 +1674,12 @@ private fun ConfigureAlertsScreen(
     wallet: String,
     positions: List<MonitoredPosition>,
     enabledPositionIds: Set<String>,
+    enabledModes: Set<String>,
     thresholdPct: Float,
     isEditingFromHome: Boolean,
     onBack: () -> Unit,
     onChangeWallet: () -> Unit,
+    onToggleMode: (String, Boolean) -> Unit,
     onToggleApp: (String, Boolean) -> Unit,
     onTogglePosition: (String, Boolean) -> Unit,
     onThresholdChange: (Float) -> Unit,
@@ -1697,6 +1689,15 @@ private fun ConfigureAlertsScreen(
         positions.groupBy { it.protocol }.entries.toList()
     }
     val enabledCount = positions.count { it.id in enabledPositionIds }
+
+    val notifCategories = remember {
+        listOf(
+            Triple("live_bar", "Live Position Bar", "Live meter pinned in status bar"),
+            Triple("liquidation", "Liquidation Alerts", "Perps & Kamino danger warnings"),
+            Triple("nft_sold", "NFT Sold Alerts", "Instant push when a listing sells"),
+            Triple("price_moves", "Price Moves", "Sharp 24h Solana token swings")
+        )
+    }
 
     Box(
         modifier = Modifier
@@ -1769,6 +1770,125 @@ private fun ConfigureAlertsScreen(
                             fontWeight = FontWeight.SemiBold,
                             color = BrandBlue
                         )
+                    }
+                }
+            }
+
+            // Notification Categories Card (Live Position Bar, Liquidation, NFT Sold, Price Moves)
+            item {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .shadow(
+                            elevation = 12.dp,
+                            shape = RoundedCornerShape(24.dp),
+                            ambientColor = Color(0x16181A20),
+                            spotColor = Color(0x10181A20)
+                        ),
+                    shape = RoundedCornerShape(24.dp),
+                    color = CardWhite
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 18.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Notification Types",
+                                fontFamily = ExpressiveDisplayFont,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = InkDark
+                            )
+                            Text(
+                                text = "${enabledModes.size}/4 on",
+                                fontFamily = RoundedDisplayFont,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = BrandBlue
+                            )
+                        }
+
+                        HorizontalDivider(color = TrackSoft, thickness = 1.dp)
+
+                        notifCategories.forEachIndexed { idx, (key, title, subtitle) ->
+                            val on = key in enabledModes
+                            val (iconVec, tintBg, tintFg) = when (key) {
+                                "live_bar" -> Triple(Icons.Rounded.ViewAgenda, BrandBlueSoft, BrandBlue)
+                                "liquidation" -> Triple(Icons.Rounded.LocalFireDepartment, Color(0xFFFFE4E2), CoralAlert)
+                                "nft_sold" -> Triple(Icons.Rounded.Sell, MintBg, MintText)
+                                else -> Triple(Icons.Rounded.ShowChart, Color(0xFFEDE9FE), Color(0xFF7C3AED))
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onToggleMode(key, !on) }
+                                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.weight(1f).padding(end = 10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(tintBg),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = iconVec,
+                                            contentDescription = title,
+                                            tint = tintFg,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                    Column {
+                                        Text(
+                                            text = title,
+                                            fontFamily = RoundedDisplayFont,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (on) InkDark else InkMuted
+                                        )
+                                        Text(
+                                            text = subtitle,
+                                            fontFamily = RoundedDisplayFont,
+                                            fontSize = 12.sp,
+                                            color = InkMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+
+                                Switch(
+                                    checked = on,
+                                    onCheckedChange = { onToggleMode(key, it) },
+                                    modifier = Modifier.scale(0.88f),
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Color.White,
+                                        checkedTrackColor = BrandBlue,
+                                        uncheckedThumbColor = Color.White,
+                                        uncheckedTrackColor = ChipIdle,
+                                        uncheckedBorderColor = Color.Transparent
+                                    )
+                                )
+                            }
+                            if (idx < notifCategories.lastIndex) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(horizontal = 18.dp),
+                                    color = TrackSoft,
+                                    thickness = 1.dp
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -2380,86 +2500,93 @@ private fun PushPalHomeScreen(
 }
 
 // =====================================================================
-// EMBLEMS, CARDS & DETAIL SHEET
+// REAL OFFICIAL PLATFORM LOGOS, CARDS & DETAIL SHEET
 // =====================================================================
 @Composable
-private fun ProtocolMiniEmblem(protocol: String, sizeDp: Int = 40) {
-    val grad = protocolGradient(protocol)
-    val glyph = when (protocol) {
-        "kamino" -> "K"
-        "jupiter-perps" -> "J"
-        "hyperliquid" -> "H"
-        "nft-sol" -> "M"
-        "nft-opensea" -> "O"
-        "solana-wallet" -> "◎"
-        else -> "P"
-    }
-    Box(
-        modifier = Modifier
-            .size(sizeDp.dp)
-            .clip(CircleShape)
-            .background(Brush.linearGradient(grad)),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = glyph,
-            fontFamily = RoundedDisplayFont,
-            fontSize = (sizeDp * 0.44f).sp,
-            fontWeight = FontWeight.Bold,
-            color = Color.White
-        )
-    }
-}
-
-@Composable
-private fun PlayfulEmblem(pos: MonitoredPosition, sizeDp: Int = 50) {
-    val grad = cardGradient(pos)
-    Box(
-        modifier = Modifier
-            .size(sizeDp.dp)
-            .clip(CircleShape)
-            .background(Brush.linearGradient(grad)),
-        contentAlignment = Alignment.Center
-    ) {
-        when {
-            pos.protocol == "kamino" -> {
-                Text("K", fontFamily = RoundedDisplayFont, fontSize = (sizeDp * 0.44f).sp, fontWeight = FontWeight.Bold, color = Color.White)
+private fun PlatformLogoBadge(protocol: String, sizeDp: Int = 44) {
+    when (protocol) {
+        "kamino" -> {
+            Image(
+                painter = painterResource(id = R.drawable.ic_logo_kamino),
+                contentDescription = "Kamino",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(sizeDp.dp)
+                    .clip(CircleShape)
+            )
+        }
+        "jupiter-perps" -> {
+            Image(
+                painter = painterResource(id = R.drawable.ic_logo_jupiter),
+                contentDescription = "Jupiter",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(sizeDp.dp)
+                    .clip(CircleShape)
+            )
+        }
+        "nft-sol" -> {
+            Box(
+                modifier = Modifier
+                    .size(sizeDp.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF0A0B0F)),
+                contentAlignment = Alignment.Center
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.ic_logo_magiceden),
+                    contentDescription = "Magic Eden",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size((sizeDp * 0.92f).dp)
+                        .clip(CircleShape)
+                )
             }
-            pos.protocol == "hyperliquid" -> {
-                Text("H", fontFamily = RoundedDisplayFont, fontSize = (sizeDp * 0.44f).sp, fontWeight = FontWeight.Bold, color = Color.White)
+        }
+        "solana-wallet" -> {
+            Box(
+                modifier = Modifier
+                    .size(sizeDp.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF11131A)),
+                contentAlignment = Alignment.Center
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.ic_logo_solana),
+                    contentDescription = "Solana",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size((sizeDp * 0.58f).dp)
+                )
             }
-            pos.protocol == "nft-sol" -> {
-                Canvas(modifier = Modifier.size((sizeDp * 0.54f).dp)) {
-                    val w = size.width
-                    val h = size.height
-                    val eyePath = Path().apply {
-                        moveTo(0f, h * 0.5f)
-                        quadraticTo(w * 0.5f, 0f, w, h * 0.5f)
-                        quadraticTo(w * 0.5f, h, 0f, h * 0.5f)
-                        close()
-                    }
-                    drawPath(eyePath, color = Color.White)
-                    drawCircle(Color(0xFF181A20), radius = h * 0.22f, center = Offset(w * 0.5f, h * 0.5f))
-                    drawCircle(Color.White, radius = h * 0.08f, center = Offset(w * 0.56f, h * 0.44f))
-                }
-            }
-            pos.marketSymbol.equals("BTC", true) -> {
-                Text("₿", fontFamily = RoundedDisplayFont, fontSize = (sizeDp * 0.48f).sp, fontWeight = FontWeight.Bold, color = Color.White)
-            }
-            pos.marketSymbol.equals("SOL", true) -> {
-                Text("◎", fontFamily = RoundedDisplayFont, fontSize = (sizeDp * 0.46f).sp, fontWeight = FontWeight.Bold, color = Color.White)
-            }
-            else -> {
+        }
+        else -> {
+            Box(
+                modifier = Modifier
+                    .size(sizeDp.dp)
+                    .clip(CircleShape)
+                    .background(Brush.linearGradient(protocolGradient(protocol))),
+                contentAlignment = Alignment.Center
+            ) {
                 Text(
-                    text = pos.marketSymbol.take(2).uppercase(),
-                    fontFamily = RoundedDisplayFont,
-                    fontSize = (sizeDp * 0.34f).sp,
+                    text = protocol.take(1).uppercase(),
+                    fontFamily = ExpressiveDisplayFont,
+                    fontSize = (sizeDp * 0.44f).sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.White
                 )
             }
         }
     }
+}
+
+@Composable
+private fun ProtocolMiniEmblem(protocol: String, sizeDp: Int = 40) {
+    PlatformLogoBadge(protocol = protocol, sizeDp = sizeDp)
+}
+
+@Composable
+private fun PlayfulEmblem(pos: MonitoredPosition, sizeDp: Int = 48) {
+    PlatformLogoBadge(protocol = pos.protocol, sizeDp = sizeDp)
 }
 
 @Composable

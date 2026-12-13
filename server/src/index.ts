@@ -43,10 +43,13 @@ interface SseClient {
   alertThresholdPct: number;
   enabledApps?: Set<string>;
   enabledPositionIds?: Set<string>;
+  enabledModes: Set<string>;
   res: express.Response;
   alertedPositions: Map<string, AlertedPositionState>;
   knownListings: Map<string, TrackedNftListing>;
 }
+
+const DEFAULT_MODES = new Set(["live_bar", "liquidation", "nft_sold", "price_moves"]);
 
 function parseCsvSet(raw: unknown): Set<string> | undefined {
   if (typeof raw !== "string") return undefined;
@@ -207,6 +210,7 @@ app.get("/api/stream", async (req, res) => {
   );
   const enabledApps = parseCsvSet(req.query.apps);
   const enabledPositionIds = parseCsvSet(req.query.positions);
+  const enabledModes = parseCsvSet(req.query.modes) ?? new Set(DEFAULT_MODES);
 
   res.setHeader("Content-Type", "text/event-stream");
   res.setHeader("Cache-Control", "no-cache, no-transform");
@@ -221,6 +225,7 @@ app.get("/api/stream", async (req, res) => {
     alertThresholdPct,
     enabledApps,
     enabledPositionIds,
+    enabledModes,
     res,
     alertedPositions: new Map(),
     knownListings: new Map(),
@@ -255,7 +260,7 @@ app.get("/api/stream", async (req, res) => {
         }
       }
 
-      if (client.knownListings.size > 0) {
+      if (client.knownListings.size > 0 && client.enabledModes.has("nft_sold")) {
         for (const [mint, prev] of client.knownListings.entries()) {
           if (!currentListings.has(mint)) {
             const sale = await checkRecentNftSale(client.wallet, mint);
@@ -283,12 +288,19 @@ app.get("/api/stream", async (req, res) => {
       }
       client.knownListings = currentListings;
 
-      // State-change deduplicated alerts — NEVER spam the same position repeatedly!
+      // State-change deduplicated alerts — strictly respects user's chosen notification categories!
       const top = snapshot.mostAtRisk;
       if (top) {
-        const alert = maybeBuildAlert(snapshot, client.alertThresholdPct);
+        const isLeveraged =
+          top.side === "long" || top.side === "short" || top.side === "lending";
+        const modeAllowed =
+          (isLeveraged && client.enabledModes.has("liquidation")) ||
+          (top.side === "spot" && client.enabledModes.has("price_moves"));
+
+        const alert = modeAllowed
+          ? maybeBuildAlert(snapshot, client.alertThresholdPct)
+          : null;
         if (!alert) {
-          // Position recovered cleanly out of danger; re-arm if it drops again later
           if (top.distanceToLiqPct > client.alertThresholdPct + 1.5) {
             client.alertedPositions.delete(top.id);
           }

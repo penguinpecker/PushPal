@@ -139,6 +139,7 @@ class LiqPulseMonitorService : Service() {
         const val EXTRA_THRESHOLD = "threshold"
         const val EXTRA_APPS = "apps_csv"
         const val EXTRA_POSITIONS = "positions_csv"
+        const val EXTRA_MODES = "modes_csv"
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -166,10 +167,14 @@ class LiqPulseMonitorService : Service() {
         val threshold = intent?.getIntExtra(EXTRA_THRESHOLD, 10) ?: 10
         val appsCsv = intent?.getStringExtra(EXTRA_APPS).orEmpty()
         val positionsCsv = intent?.getStringExtra(EXTRA_POSITIONS).orEmpty()
+        val modesCsv = intent?.getStringExtra(EXTRA_MODES) ?: "live_bar,liquidation,nft_sold,price_moves"
+        val showLiveBar = modesCsv.split(",").map { it.trim() }.contains("live_bar")
 
         val initialNotif = NotificationHelper.buildLiveProgressNotification(
             context = this,
-            snapshot = PulseRepository.snapshot.value
+            snapshot = PulseRepository.snapshot.value,
+            showLivePositionBar = showLiveBar,
+            modesCsv = modesCsv
         )
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -184,7 +189,7 @@ class LiqPulseMonitorService : Service() {
 
         running = true
         PulseRepository.setMonitoring(true)
-        connectSse(serverUrl, wallet, threshold, appsCsv, positionsCsv)
+        connectSse(serverUrl, wallet, threshold, appsCsv, positionsCsv, modesCsv, showLiveBar)
 
         return START_STICKY
     }
@@ -194,7 +199,9 @@ class LiqPulseMonitorService : Service() {
         wallet: String,
         threshold: Int,
         appsCsv: String,
-        positionsCsv: String
+        positionsCsv: String,
+        modesCsv: String,
+        showLiveBar: Boolean
     ) {
         activeSource?.cancel()
         PulseRepository.setConnectionState("Syncing")
@@ -214,6 +221,9 @@ class LiqPulseMonitorService : Service() {
         }
         if (positionsCsv.isNotBlank()) {
             sb.append("&positions=").append(URLEncoder.encode(positionsCsv, "UTF-8"))
+        }
+        if (modesCsv.isNotBlank()) {
+            sb.append("&modes=").append(URLEncoder.encode(modesCsv, "UTF-8"))
         }
 
         val request = Request.Builder()
@@ -245,7 +255,9 @@ class LiqPulseMonitorService : Service() {
                                 PulseRepository.setConnectionState("Live")
                                 val updatedNotif = NotificationHelper.buildLiveProgressNotification(
                                     context = this@LiqPulseMonitorService,
-                                    snapshot = snap
+                                    snapshot = snap,
+                                    showLivePositionBar = showLiveBar,
+                                    modesCsv = modesCsv
                                 )
                                 nm.notify(NotificationHelper.NOTIF_ID_LIVE_BAR, updatedNotif)
                             }
@@ -270,7 +282,7 @@ class LiqPulseMonitorService : Service() {
                     serviceScope.launch {
                         delay(5000)
                         if (running) {
-                            connectSse(serverUrl, wallet, threshold, appsCsv, positionsCsv)
+                            connectSse(serverUrl, wallet, threshold, appsCsv, positionsCsv, modesCsv, showLiveBar)
                         }
                     }
                 }

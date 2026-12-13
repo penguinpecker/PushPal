@@ -101,12 +101,59 @@ object NotificationHelper {
 
     fun buildLiveProgressNotification(
         context: Context,
-        snapshot: WalletSnapshot?
+        snapshot: WalletSnapshot?,
+        showLivePositionBar: Boolean = true,
+        modesCsv: String = "live_bar,liquidation,nft_sold,price_moves"
     ): Notification {
         val top = snapshot?.mostAtRisk
         val progress = snapshot?.overallProgress ?: 50
         val riskLevel = snapshot?.overallRisk ?: "WATCH"
         val logoBitmap = getRoundedBrandLogo(context)
+
+        val openAppIntent = PendingIntent.getActivity(
+            context,
+            0,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val stopIntent = PendingIntent.getService(
+            context,
+            1,
+            Intent(context, LiqPulseMonitorService::class.java).apply {
+                action = LiqPulseMonitorService.ACTION_STOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        if (!showLivePositionBar) {
+            val modeLabels = buildList {
+                val set = modesCsv.split(",").map { it.trim() }.toSet()
+                if ("liquidation" in set) add("Liquidation")
+                if ("nft_sold" in set) add("NFT Sold")
+                if ("price_moves" in set) add("Price Moves")
+            }
+            val summary = if (modeLabels.isNotEmpty()) {
+                "Watching: ${modeLabels.joinToString(" · ")}"
+            } else {
+                "Background watcher active"
+            }
+            return NotificationCompat.Builder(context, CHANNEL_LIVE_BAR)
+                .setSmallIcon(R.drawable.ic_pulse_status)
+                .setLargeIcon(logoBitmap)
+                .setContentTitle("PushPal · Alerts Armed")
+                .setContentText(summary)
+                .setColor(Color.parseColor("#2474FF"))
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setContentIntent(openAppIntent)
+                .setGroup("pushpal_live_bar_group")
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .addAction(0, "Pause", stopIntent)
+                .build()
+        }
 
         val title = when {
             top == null -> "PushPal · Watching"
@@ -144,24 +191,6 @@ object NotificationHelper {
                 "PnL $pnlSign${formatCompactPrice(kotlin.math.abs(top.pnlUsd))} · ${formatCompactPrice(top.markPriceUsd)} → Liq ${formatCompactPrice(top.liquidationPriceUsd)}"
             }
         }
-
-        val openAppIntent = PendingIntent.getActivity(
-            context,
-            0,
-            Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val stopIntent = PendingIntent.getService(
-            context,
-            1,
-            Intent(context, LiqPulseMonitorService::class.java).apply {
-                action = LiqPulseMonitorService.ACTION_STOP
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
 
         val builder = NotificationCompat.Builder(context, CHANNEL_LIVE_BAR)
             .setSmallIcon(R.drawable.ic_pulse_status)
