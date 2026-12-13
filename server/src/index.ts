@@ -43,13 +43,59 @@ interface SseClient {
   alertThresholdPct: number;
   enabledApps?: Set<string>;
   enabledPositionIds?: Set<string>;
-  enabledModes: Set<string>;
+  /** Per-position enabled notification types: positionId -> Set<"live_bar"|"liquidation"|"nft_sold"|"floor_move"|"price_move"> */
+  positionModes: Map<string, Set<string>>;
   res: express.Response;
   alertedPositions: Map<string, AlertedPositionState>;
   knownListings: Map<string, TrackedNftListing>;
 }
 
-const DEFAULT_MODES = new Set(["live_bar", "liquidation", "nft_sold", "price_moves"]);
+function defaultModesForSide(side: string): Set<string> {
+  switch (side) {
+    case "long":
+    case "short":
+    case "lending":
+      return new Set(["live_bar", "liquidation"]);
+    case "nft":
+      return new Set(["nft_sold", "floor_move"]);
+    default:
+      return new Set(["price_move"]);
+  }
+}
+
+/**
+ * Parses compact per-position modes query string:
+ *   posModes=posId1:live_bar+liquidation,posId2:nft_sold
+ */
+function parsePositionModes(raw: unknown): Map<string, Set<string>> {
+  const map = new Map<string, Set<string>>();
+  if (typeof raw !== "string" || !raw.trim()) return map;
+  for (const entry of raw.split(",")) {
+    const idx = entry.indexOf(":");
+    if (idx <= 0) continue;
+    const posId = entry.slice(0, idx).trim();
+    const modes = entry
+      .slice(idx + 1)
+      .split("+")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (posId) {
+      map.set(posId, new Set(modes));
+    }
+  }
+  return map;
+}
+
+function hasPositionMode(
+  client: SseClient,
+  positionId: string,
+  side: string,
+  mode: string
+): boolean {
+  const custom = client.positionModes.get(positionId);
+  if (custom) return custom.has(mode);
+  return defaultModesForSide(side).has(mode);
+}
 
 function parseCsvSet(raw: unknown): Set<string> | undefined {
   if (typeof raw !== "string") return undefined;
@@ -210,7 +256,7 @@ app.get("/api/stream", async (req, res) => {
   );
   const enabledApps = parseCsvSet(req.query.apps);
   const enabledPositionIds = parseCsvSet(req.query.positions);
-  const enabledModes = parseCsvSet(req.query.modes) ?? new Set(DEFAULT_MODES);
+  const positionModes = parsePositionModes(req.query.posModes);
 
   res.setHeader("Content-Type", "text/event-stream");
   res.setHeader("Cache-Control", "no-cache, no-transform");
@@ -225,7 +271,7 @@ app.get("/api/stream", async (req, res) => {
     alertThresholdPct,
     enabledApps,
     enabledPositionIds,
-    enabledModes,
+    positionModes,
     res,
     alertedPositions: new Map(),
     knownListings: new Map(),
@@ -241,7 +287,7 @@ app.get("/api/stream", async (req, res) => {
       });
       res.write(`event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`);
 
-      // Detect real NFT listing sales on Magic Eden for enabled NFT listings
+      // Detect real NFT listing sales strictly for individual listings that have "nft_sold" enabled
       const enabledNow = filterEnabledPositions(
         snapshot.positions,
         client.enabledApps,
@@ -249,7 +295,7 @@ app.get("/api/stream", async (req, res) => {
       );
       const currentListings = new Map<string, TrackedNftListing>();
       for (const p of enabledNow) {
-        if (p.side === "nft" && p.nftMint) {
+        if (p.side === "nft" && p.nftMint && hasPositionMode(client, p.id, p.side, "nft_sold")) {
           currentListings.set(p.nftMint, {
             id: p.id,
             mint: p.nftMint,
@@ -260,7 +306,7 @@ app.get("/api/stream", async (req, res) => {
         }
       }
 
-      if (client.knownListings.size > 0 && client.enabledModes.has("nft_sold")) {
+      if (client.knownListings.size > 0) {
         for (const [mint, prev] of client.knownListings.entries()) {
           if (!currentListings.has(mint)) {
             const sale = await checkRecentNftSale(client.wallet, mint);
@@ -288,21 +334,20 @@ app.get("/api/stream", async (req, res) => {
       }
       client.knownListings = currentListings;
 
-      // State-change deduplicated alerts — strictly respects user's chosen notification categories!
-      const top = snapshot.mostAtRisk;
-      if (top) {
+      // State-change deduplicated alerts — strictly evaluated per individual position's selected alert types!
+      for (const pos of enabledNow) {
         const isLeveraged =
-          top.side === "long" || top.side === "short" || top.side === "lending";
+          pos.side === "long" || pos.side === "short" || pos.side === "lending";
         const modeAllowed =
-          (isLeveraged && client.enabledModes.has("liquidation")) ||
-          (top.side === "spot" && client.enabledModes.has("price_moves"));
+          (isLeveraged && hasPositionMode(client, pos.id, pos.side, "liquidation")) ||
+          (pos.side === "spot" && hasPositionMode(client, pos.id, pos.side, "price_move"));
+        if (!modeAllowed) continue;
 
-        const alert = modeAllowed
-          ? maybeBuildAlert(snapshot, client.alertThresholdPct)
-          : null;
+        const singleSnap: WalletSnapshot = { ...snapshot, mostAtRisk: pos };
+        const alert = maybeBuildAlert(singleSnap, client.alertThresholdPct);
         if (!alert) {
-          if (top.distanceToLiqPct > client.alertThresholdPct + 1.5) {
-            client.alertedPositions.delete(top.id);
+          if (pos.distanceToLiqPct > client.alertThresholdPct + 1.5) {
+            client.alertedPositions.delete(pos.id);
           }
         } else {
           const prev = client.alertedPositions.get(alert.positionId);

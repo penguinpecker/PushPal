@@ -277,6 +277,58 @@ private fun cardBarFill(pos: MonitoredPosition): Float = when (pos.protocol) {
     else -> (1f - (pos.distanceToLiqPct / 22.0).toFloat()).coerceIn(0.20f, 0.96f)
 }
 
+private data class PosNotifOption(
+    val key: String,
+    val label: String
+)
+
+private fun availableModesFor(pos: MonitoredPosition): List<PosNotifOption> = when (pos.protocol) {
+    "jupiter-perps", "kamino" -> listOf(
+        PosNotifOption("live_bar", "Live Position"),
+        PosNotifOption("liquidation", "Liquidation")
+    )
+    "nft-sol" -> listOf(
+        PosNotifOption("nft_sold", "NFT Sold"),
+        PosNotifOption("live_bar", "Live Listing"),
+        PosNotifOption("floor_move", "Floor Move")
+    )
+    else -> listOf(
+        PosNotifOption("price_move", "Price Move"),
+        PosNotifOption("live_bar", "Live Price")
+    )
+}
+
+private fun defaultModesFor(pos: MonitoredPosition): Set<String> = when (pos.protocol) {
+    "jupiter-perps", "kamino" -> setOf("live_bar", "liquidation")
+    "nft-sol" -> setOf("nft_sold", "floor_move")
+    else -> setOf("price_move")
+}
+
+private fun encodePositionModes(
+    enabledIds: Set<String>,
+    positions: List<MonitoredPosition>,
+    modesMap: Map<String, Set<String>>
+): String {
+    return enabledIds.mapNotNull { id ->
+        val pos = positions.find { it.id == id }
+        val modes = modesMap[id] ?: pos?.let { defaultModesFor(it) } ?: emptySet()
+        if (modes.isEmpty()) null else "$id:${modes.joinToString("+")}"
+    }.joinToString(",")
+}
+
+private fun decodePositionModes(raw: String?): Map<String, Set<String>> {
+    if (raw.isNullOrBlank()) return emptyMap()
+    val out = mutableMapOf<String, Set<String>>()
+    for (entry in raw.split(",")) {
+        val idx = entry.indexOf(':')
+        if (idx <= 0) continue
+        val id = entry.substring(0, idx).trim()
+        val modes = entry.substring(idx + 1).split("+").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        if (id.isNotEmpty()) out[id] = modes
+    }
+    return out
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PushPalApp() {
@@ -302,11 +354,9 @@ fun PushPalApp() {
         val stored = prefs.getStringSet("enabled_position_ids", null)?.toSet() ?: emptySet()
         mutableStateOf(stored)
     }
-    // Persisted notification categories (live_bar, liquidation, nft_sold, price_moves)
-    val defaultModes = remember { setOf("live_bar", "liquidation", "nft_sold", "price_moves") }
-    var enabledNotifModes by remember {
-        val stored = prefs.getStringSet("enabled_notif_modes", null)?.toSet() ?: defaultModes
-        mutableStateOf(stored)
+    // Persisted per-position notification types: positionId -> Set<modeKey>
+    var positionModes by remember {
+        mutableStateOf(decodePositionModes(prefs.getString("position_modes_csv", "")))
     }
     var hasConfiguredPrefs by remember {
         mutableStateOf(prefs.getBoolean("has_configured_prefs", false))
@@ -340,14 +390,16 @@ fun PushPalApp() {
         wallet: String,
         enabledIds: Set<String>,
         threshold: Float,
-        modes: Set<String> = enabledNotifModes
+        modesMap: Map<String, Set<String>> = positionModes,
+        positions: List<MonitoredPosition> = snapshot?.positions ?: emptyList()
     ) {
+        val encoded = encodePositionModes(enabledIds, positions, modesMap)
         prefs.edit()
             .putString("saved_wallet", wallet.trim())
             .putString("serverUrl", serverUrl.trim())
             .putFloat("threshold", threshold)
             .putStringSet("enabled_position_ids", enabledIds)
-            .putStringSet("enabled_notif_modes", modes)
+            .putString("position_modes_csv", encoded)
             .putBoolean("has_configured_prefs", true)
             .apply()
     }
@@ -356,10 +408,11 @@ fun PushPalApp() {
         wallet: String = savedWallet,
         enabledIds: Set<String> = enabledPositionIds,
         positions: List<MonitoredPosition> = snapshot?.positions ?: emptyList(),
-        modes: Set<String> = enabledNotifModes
+        modesMap: Map<String, Set<String>> = positionModes
     ) {
         if (wallet.isBlank()) return
         val enabledApps = computeEnabledApps(positions, enabledIds)
+        val encodedModes = encodePositionModes(enabledIds, positions, modesMap)
         val intent = Intent(context, LiqPulseMonitorService::class.java).apply {
             action = LiqPulseMonitorService.ACTION_START
             putExtra(LiqPulseMonitorService.EXTRA_SERVER_URL, serverUrl.trim())
@@ -367,7 +420,7 @@ fun PushPalApp() {
             putExtra(LiqPulseMonitorService.EXTRA_THRESHOLD, thresholdPct.roundToInt())
             putExtra(LiqPulseMonitorService.EXTRA_APPS, enabledApps.joinToString(","))
             putExtra(LiqPulseMonitorService.EXTRA_POSITIONS, enabledIds.joinToString(","))
-            putExtra(LiqPulseMonitorService.EXTRA_MODES, modes.joinToString(","))
+            putExtra(LiqPulseMonitorService.EXTRA_POS_MODES, encodedModes)
         }
         ContextCompat.startForegroundService(context, intent)
     }
@@ -467,8 +520,9 @@ fun PushPalApp() {
                 }
                 savedWallet = clean
                 NotificationHelper.clearAlertDedupeForWalletChange()
-                // Pre-enable all newly discovered positions for this wallet so user can toggle any off/on
+                // Pre-enable all newly discovered positions with their smart per-position default alert types
                 enabledPositionIds = snap.positions.map { it.id }.toSet()
+                positionModes = snap.positions.associate { it.id to defaultModesFor(it) }
                 hasConfiguredPrefs = false
                 isEditingFromHome = false
                 currentScreen = AppScreen.CONFIGURE_ALERTS
@@ -568,7 +622,7 @@ fun PushPalApp() {
                     wallet = savedWallet,
                     positions = positions,
                     enabledPositionIds = enabledPositionIds,
-                    enabledModes = enabledNotifModes,
+                    positionModes = positionModes,
                     thresholdPct = thresholdPct,
                     isEditingFromHome = isEditingFromHome,
                     onBack = {
@@ -578,12 +632,15 @@ fun PushPalApp() {
                         walletInput = savedWallet
                         currentScreen = AppScreen.PASTE_WALLET
                     },
-                    onToggleMode = { mode, enable ->
+                    onTogglePositionMode = { pos, modeKey ->
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        enabledNotifModes = if (enable) {
-                            enabledNotifModes + mode
-                        } else {
-                            enabledNotifModes - mode
+                        val cur = positionModes[pos.id] ?: defaultModesFor(pos)
+                        val next = if (modeKey in cur) cur - modeKey else cur + modeKey
+                        positionModes = positionModes + (pos.id to next)
+                        if (next.isEmpty()) {
+                            enabledPositionIds = enabledPositionIds - pos.id
+                        } else if (pos.id !in enabledPositionIds) {
+                            enabledPositionIds = enabledPositionIds + pos.id
                         }
                     },
                     onToggleApp = { protocol, enable ->
@@ -687,9 +744,10 @@ fun PushPalApp() {
         }
     }
 
-    // Position Detail + Sparkline + Per-Position Toggle + 1-Tap Rescue Sheet
+    // Position Detail + Sparkline + Per-Position Notification Types + 1-Tap Rescue Sheet
     selectedPosition?.let { pos ->
         val isAlertOn = pos.id in enabledPositionIds
+        val activePosModes = positionModes[pos.id] ?: defaultModesFor(pos)
         ModalBottomSheet(
             onDismissRequest = { selectedPosition = null },
             containerColor = CardWhite,
@@ -698,7 +756,22 @@ fun PushPalApp() {
             LightRescueSheet(
                 pos = pos,
                 isAlertEnabled = isAlertOn,
+                activeModes = activePosModes,
                 onToggleAlert = { toggleSinglePosition(pos) },
+                onToggleMode = { modeKey ->
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    val cur = positionModes[pos.id] ?: defaultModesFor(pos)
+                    val next = if (modeKey in cur) cur - modeKey else cur + modeKey
+                    val nextMap = positionModes + (pos.id to next)
+                    positionModes = nextMap
+                    val nextEnabled = if (next.isEmpty()) enabledPositionIds - pos.id else enabledPositionIds + pos.id
+                    enabledPositionIds = nextEnabled
+                    val allPos = snapshot?.positions ?: emptyList()
+                    persistAlertConfig(savedWallet, nextEnabled, thresholdPct, nextMap, allPos)
+                    if (isMonitoring) {
+                        if (nextEnabled.isEmpty()) stopMonitor() else launchMonitor(savedWallet, nextEnabled, allPos, nextMap)
+                    }
+                },
                 onRescue = {
                     selectedPosition = null
                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(pos.rescueUrl)))
@@ -1674,12 +1747,12 @@ private fun ConfigureAlertsScreen(
     wallet: String,
     positions: List<MonitoredPosition>,
     enabledPositionIds: Set<String>,
-    enabledModes: Set<String>,
+    positionModes: Map<String, Set<String>>,
     thresholdPct: Float,
     isEditingFromHome: Boolean,
     onBack: () -> Unit,
     onChangeWallet: () -> Unit,
-    onToggleMode: (String, Boolean) -> Unit,
+    onTogglePositionMode: (MonitoredPosition, String) -> Unit,
     onToggleApp: (String, Boolean) -> Unit,
     onTogglePosition: (String, Boolean) -> Unit,
     onThresholdChange: (Float) -> Unit,
@@ -1689,15 +1762,6 @@ private fun ConfigureAlertsScreen(
         positions.groupBy { it.protocol }.entries.toList()
     }
     val enabledCount = positions.count { it.id in enabledPositionIds }
-
-    val notifCategories = remember {
-        listOf(
-            Triple("live_bar", "Live Position Bar", "Live meter pinned in status bar"),
-            Triple("liquidation", "Liquidation Alerts", "Perps & Kamino danger warnings"),
-            Triple("nft_sold", "NFT Sold Alerts", "Instant push when a listing sells"),
-            Triple("price_moves", "Price Moves", "Sharp 24h Solana token swings")
-        )
-    }
 
     Box(
         modifier = Modifier
@@ -1774,126 +1838,7 @@ private fun ConfigureAlertsScreen(
                 }
             }
 
-            // Notification Categories Card (Live Position Bar, Liquidation, NFT Sold, Price Moves)
-            item {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .shadow(
-                            elevation = 12.dp,
-                            shape = RoundedCornerShape(24.dp),
-                            ambientColor = Color(0x16181A20),
-                            spotColor = Color(0x10181A20)
-                        ),
-                    shape = RoundedCornerShape(24.dp),
-                    color = CardWhite
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 18.dp, vertical = 14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Notification Types",
-                                fontFamily = ExpressiveDisplayFont,
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = InkDark
-                            )
-                            Text(
-                                text = "${enabledModes.size}/4 on",
-                                fontFamily = RoundedDisplayFont,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = BrandBlue
-                            )
-                        }
-
-                        HorizontalDivider(color = TrackSoft, thickness = 1.dp)
-
-                        notifCategories.forEachIndexed { idx, (key, title, subtitle) ->
-                            val on = key in enabledModes
-                            val (iconVec, tintBg, tintFg) = when (key) {
-                                "live_bar" -> Triple(Icons.Rounded.ViewAgenda, BrandBlueSoft, BrandBlue)
-                                "liquidation" -> Triple(Icons.Rounded.LocalFireDepartment, Color(0xFFFFE4E2), CoralAlert)
-                                "nft_sold" -> Triple(Icons.Rounded.Sell, MintBg, MintText)
-                                else -> Triple(Icons.Rounded.ShowChart, Color(0xFFEDE9FE), Color(0xFF7C3AED))
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onToggleMode(key, !on) }
-                                    .padding(horizontal = 18.dp, vertical = 12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    modifier = Modifier.weight(1f).padding(end = 10.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(tintBg),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = iconVec,
-                                            contentDescription = title,
-                                            tint = tintFg,
-                                            modifier = Modifier.size(19.dp)
-                                        )
-                                    }
-                                    Column {
-                                        Text(
-                                            text = title,
-                                            fontFamily = RoundedDisplayFont,
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (on) InkDark else InkMuted
-                                        )
-                                        Text(
-                                            text = subtitle,
-                                            fontFamily = RoundedDisplayFont,
-                                            fontSize = 12.sp,
-                                            color = InkMuted,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-
-                                Switch(
-                                    checked = on,
-                                    onCheckedChange = { onToggleMode(key, it) },
-                                    modifier = Modifier.scale(0.88f),
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = Color.White,
-                                        checkedTrackColor = BrandBlue,
-                                        uncheckedThumbColor = Color.White,
-                                        uncheckedTrackColor = ChipIdle,
-                                        uncheckedBorderColor = Color.Transparent
-                                    )
-                                )
-                            }
-                            if (idx < notifCategories.lastIndex) {
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(horizontal = 18.dp),
-                                    color = TrackSoft,
-                                    thickness = 1.dp
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Grouped App Cards with Master Switch + Per-Position Switches
+            // Grouped App Cards with Master Switch + Individual Positions & Per-Position Notification Type Chips
             items(grouped, key = { it.key }) { (protocol, appPositions) ->
                 val anyEnabled = appPositions.any { it.id in enabledPositionIds }
                 val activeInApp = appPositions.count { it.id in enabledPositionIds }
@@ -1957,65 +1902,112 @@ private fun ConfigureAlertsScreen(
 
                         HorizontalDivider(color = TrackSoft, thickness = 1.dp)
 
-                        // Individual Positions inside this App
+                        // Individual Positions inside this App + Per-Position Notification Type Chips
                         appPositions.forEachIndexed { idx, pos ->
                             val checked = pos.id in enabledPositionIds
-                            Row(
+                            val activeModes = positionModes[pos.id] ?: defaultModesFor(pos)
+                            val modeOptions = availableModesFor(pos)
+
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable { onTogglePosition(pos.id, !checked) }
                                     .padding(horizontal = 18.dp, vertical = 13.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(end = 12.dp)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = friendlyName(pos),
-                                        fontFamily = RoundedDisplayFont,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (checked) InkDark else InkMuted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = pos.marketLabel,
-                                        fontFamily = RoundedDisplayFont,
-                                        fontSize = 12.sp,
-                                        color = InkMuted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 12.dp)
+                                    ) {
+                                        Text(
+                                            text = friendlyName(pos),
+                                            fontFamily = ExpressiveDisplayFont,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (checked) InkDark else InkMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = pos.marketLabel,
+                                            fontFamily = RoundedDisplayFont,
+                                            fontSize = 12.sp,
+                                            color = InkMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Text(
+                                            text = friendlyRightValue(pos),
+                                            fontFamily = MonoFont,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (checked) InkDark else InkMuted
+                                        )
+
+                                        Switch(
+                                            checked = checked,
+                                            onCheckedChange = { onTogglePosition(pos.id, it) },
+                                            modifier = Modifier.scale(0.86f),
+                                            colors = SwitchDefaults.colors(
+                                                checkedThumbColor = Color.White,
+                                                checkedTrackColor = BrandBlue,
+                                                uncheckedThumbColor = Color.White,
+                                                uncheckedTrackColor = ChipIdle,
+                                                uncheckedBorderColor = Color.Transparent
+                                            )
+                                        )
+                                    }
                                 }
 
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Text(
-                                        text = friendlyRightValue(pos),
-                                        fontFamily = MonoFont,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (checked) InkDark else InkMuted
-                                    )
-
-                                    Switch(
-                                        checked = checked,
-                                        onCheckedChange = { onTogglePosition(pos.id, it) },
-                                        modifier = Modifier.scale(0.86f),
-                                        colors = SwitchDefaults.colors(
-                                            checkedThumbColor = Color.White,
-                                            checkedTrackColor = BrandBlue,
-                                            uncheckedThumbColor = Color.White,
-                                            uncheckedTrackColor = ChipIdle,
-                                            uncheckedBorderColor = Color.Transparent
-                                        )
-                                    )
+                                // Per-position notification type chips directly on this position!
+                                if (checked) {
+                                    LazyRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        items(modeOptions, key = { it.key }) { opt ->
+                                            val isModeOn = opt.key in activeModes
+                                            Surface(
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .clickable { onTogglePositionMode(pos, opt.key) },
+                                                shape = CircleShape,
+                                                color = if (isModeOn) BrandBlue else BgCloud
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(6.dp)
+                                                            .clip(CircleShape)
+                                                            .background(if (isModeOn) Color.White else InkMuted.copy(alpha = 0.45f))
+                                                    )
+                                                    Text(
+                                                        text = opt.label,
+                                                        fontFamily = RoundedDisplayFont,
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = if (isModeOn) Color.White else InkMuted
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
 
@@ -2901,7 +2893,9 @@ private fun LightSparklineChart(
 private fun LightRescueSheet(
     pos: MonitoredPosition,
     isAlertEnabled: Boolean,
+    activeModes: Set<String>,
     onToggleAlert: () -> Unit,
+    onToggleMode: (String) -> Unit,
     onRescue: () -> Unit
 ) {
     val accent = cardGradient(pos).first()
@@ -2957,36 +2951,80 @@ private fun LightRescueSheet(
             )
         }
 
-        // Inline Notification Switch for this position
+        // Inline Per-Position Notification Switch + Contextual Alert Type Chips
         Surface(
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(20.dp),
             color = BgCloud
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = "Notifications",
-                    fontFamily = RoundedDisplayFont,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = InkDark
-                )
-                Switch(
-                    checked = isAlertEnabled,
-                    onCheckedChange = { onToggleAlert() },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = BrandBlue,
-                        uncheckedThumbColor = Color.White,
-                        uncheckedTrackColor = ChipIdle,
-                        uncheckedBorderColor = Color.Transparent
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Notifications",
+                        fontFamily = ExpressiveDisplayFont,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = InkDark
                     )
-                )
+                    Switch(
+                        checked = isAlertEnabled,
+                        onCheckedChange = { onToggleAlert() },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = BrandBlue,
+                            uncheckedThumbColor = Color.White,
+                            uncheckedTrackColor = ChipIdle,
+                            uncheckedBorderColor = Color.Transparent
+                        )
+                    )
+                }
+
+                if (isAlertEnabled) {
+                    val options = availableModesFor(pos)
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(options, key = { it.key }) { opt ->
+                            val on = opt.key in activeModes
+                            Surface(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { onToggleMode(opt.key) },
+                                shape = CircleShape,
+                                color = if (on) BrandBlue else CardWhite
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(if (on) Color.White else InkMuted.copy(alpha = 0.45f))
+                                    )
+                                    Text(
+                                        text = opt.label,
+                                        fontFamily = RoundedDisplayFont,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (on) Color.White else InkMuted
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 

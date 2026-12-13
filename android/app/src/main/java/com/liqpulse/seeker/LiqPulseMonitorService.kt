@@ -139,7 +139,7 @@ class LiqPulseMonitorService : Service() {
         const val EXTRA_THRESHOLD = "threshold"
         const val EXTRA_APPS = "apps_csv"
         const val EXTRA_POSITIONS = "positions_csv"
-        const val EXTRA_MODES = "modes_csv"
+        const val EXTRA_POS_MODES = "pos_modes_csv"
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -167,14 +167,13 @@ class LiqPulseMonitorService : Service() {
         val threshold = intent?.getIntExtra(EXTRA_THRESHOLD, 10) ?: 10
         val appsCsv = intent?.getStringExtra(EXTRA_APPS).orEmpty()
         val positionsCsv = intent?.getStringExtra(EXTRA_POSITIONS).orEmpty()
-        val modesCsv = intent?.getStringExtra(EXTRA_MODES) ?: "live_bar,liquidation,nft_sold,price_moves"
-        val showLiveBar = modesCsv.split(",").map { it.trim() }.contains("live_bar")
+        val posModesCsv = intent?.getStringExtra(EXTRA_POS_MODES).orEmpty()
+        val liveBarPositionIds = parseLiveBarIds(posModesCsv)
 
         val initialNotif = NotificationHelper.buildLiveProgressNotification(
             context = this,
             snapshot = PulseRepository.snapshot.value,
-            showLivePositionBar = showLiveBar,
-            modesCsv = modesCsv
+            liveBarPositionIds = liveBarPositionIds
         )
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -189,9 +188,22 @@ class LiqPulseMonitorService : Service() {
 
         running = true
         PulseRepository.setMonitoring(true)
-        connectSse(serverUrl, wallet, threshold, appsCsv, positionsCsv, modesCsv, showLiveBar)
+        connectSse(serverUrl, wallet, threshold, appsCsv, positionsCsv, posModesCsv, liveBarPositionIds)
 
         return START_STICKY
+    }
+
+    private fun parseLiveBarIds(posModesCsv: String): Set<String>? {
+        if (posModesCsv.isBlank()) return null
+        val out = mutableSetOf<String>()
+        for (entry in posModesCsv.split(",")) {
+            val idx = entry.indexOf(':')
+            if (idx <= 0) continue
+            val posId = entry.substring(0, idx).trim()
+            val modes = entry.substring(idx + 1).split("+").map { it.trim() }
+            if ("live_bar" in modes) out.add(posId)
+        }
+        return out
     }
 
     private fun connectSse(
@@ -200,8 +212,8 @@ class LiqPulseMonitorService : Service() {
         threshold: Int,
         appsCsv: String,
         positionsCsv: String,
-        modesCsv: String,
-        showLiveBar: Boolean
+        posModesCsv: String,
+        liveBarPositionIds: Set<String>?
     ) {
         activeSource?.cancel()
         PulseRepository.setConnectionState("Syncing")
@@ -222,8 +234,8 @@ class LiqPulseMonitorService : Service() {
         if (positionsCsv.isNotBlank()) {
             sb.append("&positions=").append(URLEncoder.encode(positionsCsv, "UTF-8"))
         }
-        if (modesCsv.isNotBlank()) {
-            sb.append("&modes=").append(URLEncoder.encode(modesCsv, "UTF-8"))
+        if (posModesCsv.isNotBlank()) {
+            sb.append("&posModes=").append(URLEncoder.encode(posModesCsv, "UTF-8"))
         }
 
         val request = Request.Builder()
@@ -256,8 +268,7 @@ class LiqPulseMonitorService : Service() {
                                 val updatedNotif = NotificationHelper.buildLiveProgressNotification(
                                     context = this@LiqPulseMonitorService,
                                     snapshot = snap,
-                                    showLivePositionBar = showLiveBar,
-                                    modesCsv = modesCsv
+                                    liveBarPositionIds = liveBarPositionIds
                                 )
                                 nm.notify(NotificationHelper.NOTIF_ID_LIVE_BAR, updatedNotif)
                             }
@@ -282,7 +293,7 @@ class LiqPulseMonitorService : Service() {
                     serviceScope.launch {
                         delay(5000)
                         if (running) {
-                            connectSse(serverUrl, wallet, threshold, appsCsv, positionsCsv, modesCsv, showLiveBar)
+                            connectSse(serverUrl, wallet, threshold, appsCsv, positionsCsv, posModesCsv, liveBarPositionIds)
                         }
                     }
                 }

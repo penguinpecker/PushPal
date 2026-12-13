@@ -102,12 +102,15 @@ object NotificationHelper {
     fun buildLiveProgressNotification(
         context: Context,
         snapshot: WalletSnapshot?,
-        showLivePositionBar: Boolean = true,
-        modesCsv: String = "live_bar,liquidation,nft_sold,price_moves"
+        liveBarPositionIds: Set<String>? = null
     ): Notification {
-        val top = snapshot?.mostAtRisk
-        val progress = snapshot?.overallProgress ?: 50
-        val riskLevel = snapshot?.overallRisk ?: "WATCH"
+        val top = when {
+            liveBarPositionIds == null -> snapshot?.mostAtRisk
+            liveBarPositionIds.isEmpty() -> null
+            else -> snapshot?.positions?.firstOrNull { it.id in liveBarPositionIds }
+        }
+        val progress = top?.progressScore ?: snapshot?.overallProgress ?: 50
+        val riskLevel = top?.riskLevel ?: snapshot?.overallRisk ?: "WATCH"
         val logoBitmap = getRoundedBrandLogo(context)
 
         val openAppIntent = PendingIntent.getActivity(
@@ -128,23 +131,12 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        if (!showLivePositionBar) {
-            val modeLabels = buildList {
-                val set = modesCsv.split(",").map { it.trim() }.toSet()
-                if ("liquidation" in set) add("Liquidation")
-                if ("nft_sold" in set) add("NFT Sold")
-                if ("price_moves" in set) add("Price Moves")
-            }
-            val summary = if (modeLabels.isNotEmpty()) {
-                "Watching: ${modeLabels.joinToString(" · ")}"
-            } else {
-                "Background watcher active"
-            }
+        if (liveBarPositionIds != null && top == null) {
             return NotificationCompat.Builder(context, CHANNEL_LIVE_BAR)
                 .setSmallIcon(R.drawable.ic_pulse_status)
                 .setLargeIcon(logoBitmap)
                 .setContentTitle("PushPal · Alerts Armed")
-                .setContentText(summary)
+                .setContentText("Watching selected Solana positions")
                 .setColor(Color.parseColor("#2474FF"))
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
