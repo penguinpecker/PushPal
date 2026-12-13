@@ -108,12 +108,11 @@ app.get("/health", (_req, res) => {
   });
 });
 
-// Pull live snapshot of Kamino + Jupiter Perps + CoinGecko risk
+// Pull live snapshot (100% real mainnet + CoinGecko data, zero simulated positions)
 app.get("/api/positions", async (req, res) => {
   try {
     const wallet = String(req.query.wallet || DEFAULT_LIVE_WALLET).trim();
-    const includeDemo = req.query.demo === "true";
-    const snapshot = await buildWalletSnapshot({ wallet, includeDemo });
+    const snapshot = await buildWalletSnapshot({ wallet });
     res.json(snapshot);
   } catch (err) {
     res.status(502).json({
@@ -125,7 +124,6 @@ app.get("/api/positions", async (req, res) => {
 // Native Server-Sent Events (SSE) push channel for Seeker Android Foreground Service
 app.get("/api/stream", async (req, res) => {
   const wallet = String(req.query.wallet || DEFAULT_LIVE_WALLET).trim();
-  const includeDemo = req.query.demo === "true";
   const alertThresholdPct = Math.max(
     1,
     Math.min(50, Number(req.query.threshold || 10))
@@ -141,7 +139,7 @@ app.get("/api/stream", async (req, res) => {
   const client: SseClient = {
     id: clientId,
     wallet,
-    includeDemo,
+    includeDemo: false,
     alertThresholdPct,
     res,
     lastAlertSentAt: 0,
@@ -152,7 +150,6 @@ app.get("/api/stream", async (req, res) => {
     try {
       const snapshot = await buildWalletSnapshot({
         wallet: client.wallet,
-        includeDemo: client.includeDemo,
       });
       res.write(`event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`);
 
@@ -217,8 +214,7 @@ app.post("/api/devices/register", (req, res) => {
 app.post("/api/alerts/test", async (req, res) => {
   try {
     const wallet = String(req.body?.wallet || DEFAULT_LIVE_WALLET).trim();
-    const includeDemo = Boolean(req.body?.demo ?? true);
-    const snapshot = await buildWalletSnapshot({ wallet, includeDemo });
+    const snapshot = await buildWalletSnapshot({ wallet });
     const top = snapshot.mostAtRisk;
 
     const alert: LiquidationAlertEvent = {
@@ -339,8 +335,9 @@ app.get("/", (_req, res) => {
         document.getElementById("positions").innerHTML = s.positions.map((p) => {
           const st = styleFor(p);
           const isNft = p.protocol === "nft-sol" || p.protocol === "nft-opensea";
-          const right = isNft ? p.markPriceUsd.toFixed(1) + " " + p.collateralSymbol : p.distanceToLiqPct.toFixed(1) + "%";
-          const fill = isNft ? 72 : Math.max(28, Math.min(92, Math.round((1 - p.distanceToLiqPct / 22) * 100)));
+          const isLp = p.protocol === "raydium-lp" || p.protocol === "orca-lp";
+          const right = isNft ? p.markPriceUsd.toFixed(1) + " " + p.collateralSymbol : isLp ? p.healthFactor.toFixed(1) + "×" : p.distanceToLiqPct.toFixed(1) + "%";
+          const fill = isNft ? Math.max(20, Math.min(95, p.progressScore)) : isLp ? Math.max(22, Math.min(95, Math.round((p.healthFactor / 5) * 100))) : Math.max(20, Math.min(95, Math.round((1 - p.distanceToLiqPct / 22) * 100)));
           return '<a href="' + p.rescueUrl + '" target="_blank" style="text-decoration:none;color:inherit;">' +
             '<div class="card">' +
               '<div class="ico" style="background:' + st.grad + '">' + st.sym + '</div>' +

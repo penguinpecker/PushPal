@@ -341,8 +341,118 @@ export async function fetchNftFloor(
   return out;
 }
 
+export interface RealDexPool {
+  address: string;
+  name: string;
+  dex: "raydium-lp" | "orca-lp";
+  dexLabel: string;
+  baseSymbol: string;
+  baseMint: string;
+  priceUsd: number;
+  priceChange24hPct: number;
+  reserveUsd: number;
+  volume24hUsd: number;
+  turnover24h: number;
+  url: string;
+}
+
 /**
- * Fetches live Hyperliquid mid prices (and optional real clearinghouseState for 0x wallets).
+ * Fetches 100% real top concentrated liquidity pools on Raydium CLMM & Orca from CoinGecko Onchain API.
+ */
+export async function fetchRealClmmPools(): Promise<{
+  pools: RealDexPool[];
+  endpoints: string[];
+}> {
+  const endpoints: string[] = [];
+  const cacheKey = "realClmmPools";
+  const hit = cache.get(cacheKey);
+  if (hit && hit.expiresAt > Date.now()) {
+    return hit.value as { pools: RealDexPool[]; endpoints: string[] };
+  }
+
+  const out: RealDexPool[] = [];
+  const targets: Array<{
+    dexSlug: string;
+    dex: "raydium-lp" | "orca-lp";
+    dexLabel: string;
+    urlBase: string;
+  }> = [
+    {
+      dexSlug: "raydium-clmm",
+      dex: "raydium-lp",
+      dexLabel: "Raydium",
+      urlBase: "https://raydium.io/clmm/create-position/?pool_id=",
+    },
+    {
+      dexSlug: "orca",
+      dex: "orca-lp",
+      dexLabel: "Orca",
+      urlBase: "https://www.orca.so/pools?pool=",
+    },
+  ];
+
+  await Promise.all(
+    targets.map(async (t) => {
+      try {
+        const path = `/onchain/networks/solana/dexes/${t.dexSlug}/pools?page=1`;
+        endpoints.push(path);
+        const data = await cgFetch<{
+          data?: Array<{
+            attributes?: Record<string, unknown>;
+            relationships?: { base_token?: { data?: { id?: string } } };
+          }>;
+        }>(path, 60_000);
+
+        const top = (data.data || [])
+          .filter((p) => toNum(p.attributes?.reserve_in_usd, 0) >= 50_000)
+          .sort(
+            (a, b) =>
+              toNum((b.attributes?.volume_usd as Record<string, unknown>)?.h24, 0) -
+              toNum((a.attributes?.volume_usd as Record<string, unknown>)?.h24, 0)
+          )[0];
+
+        if (top && top.attributes) {
+          const a = top.attributes;
+          const addr = String(a.address || "");
+          const name = String(a.name || "SOL / USDC");
+          const baseSym = name.split("/")[0].trim() || "SOL";
+          const baseMint = String(
+            top.relationships?.base_token?.data?.id || ""
+          ).replace(/^solana_/, "");
+          const reserveUsd = toNum(a.reserve_in_usd, 0);
+          const vol24h = toNum((a.volume_usd as Record<string, unknown>)?.h24, 0);
+          const ch24 = toNum(
+            (a.price_change_percentage as Record<string, unknown>)?.h24,
+            0
+          );
+          out.push({
+            address: addr,
+            name,
+            dex: t.dex,
+            dexLabel: t.dexLabel,
+            baseSymbol: baseSym,
+            baseMint: baseMint || "So11111111111111111111111111111111111111112",
+            priceUsd: toNum(a.base_token_price_usd, 0),
+            priceChange24hPct: Number(ch24.toFixed(2)),
+            reserveUsd,
+            volume24hUsd: vol24h,
+            turnover24h: reserveUsd > 0 ? Number((vol24h / reserveUsd).toFixed(2)) : 0,
+            url: `${t.urlBase}${addr}`,
+          });
+        }
+      } catch {
+        // skip if unavailable
+      }
+    })
+  );
+
+  const res = { pools: out, endpoints };
+  cache.set(cacheKey, { value: res, expiresAt: Date.now() + 60_000 });
+  return res;
+}
+
+/**
+ * Fetches live Hyperliquid clearinghouseState for real 0x EVM wallets (zero fake fallback).
  */
 export async function fetchHyperliquidData(wallet: string): Promise<{
   ethMid: number;
@@ -353,39 +463,39 @@ export async function fetchHyperliquidData(wallet: string): Promise<{
   let solMid = 0;
   const userPositions: Array<Record<string, unknown>> = [];
 
+  if (!wallet.startsWith("0x") || wallet.length !== 42) {
+    return { ethMid, solMid, userPositions };
+  }
+
   try {
-    const midsRes = await fetch("https://api.hyperliquid.xyz/info", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ type: "allMids" }),
-    });
+    const [midsRes, stRes] = await Promise.all([
+      fetch("https://api.hyperliquid.xyz/info", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "allMids" }),
+      }),
+      fetch("https://api.hyperliquid.xyz/info", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "clearinghouseState", user: wallet }),
+      }),
+    ]);
+
     if (midsRes.ok) {
       const mids = (await midsRes.json()) as Record<string, string>;
       ethMid = toNum(mids.ETH, 0);
       solMid = toNum(mids.SOL, 0);
     }
-  } catch {
-    // fallback handled by CoinGecko
-  }
-
-  if (wallet.startsWith("0x") && wallet.length === 42) {
-    try {
-      const stRes = await fetch("https://api.hyperliquid.xyz/info", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type: "clearinghouseState", user: wallet }),
-      });
-      if (stRes.ok) {
-        const st = (await stRes.json()) as {
-          assetPositions?: Array<{ position?: Record<string, unknown> }>;
-        };
-        for (const item of st.assetPositions || []) {
-          if (item.position) userPositions.push(item.position);
-        }
+    if (stRes.ok) {
+      const st = (await stRes.json()) as {
+        assetPositions?: Array<{ position?: Record<string, unknown> }>;
+      };
+      for (const item of st.assetPositions || []) {
+        if (item.position) userPositions.push(item.position);
       }
-    } catch {
-      // ignore
     }
+  } catch {
+    // ignore
   }
 
   return { ethMid, solMid, userPositions };

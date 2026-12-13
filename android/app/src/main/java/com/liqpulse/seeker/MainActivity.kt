@@ -159,8 +159,8 @@ private fun friendlyName(pos: MonitoredPosition): String = when {
 }
 
 private fun friendlyRightValue(pos: MonitoredPosition): String = when (pos.protocol) {
-    "nft-sol" -> "${"%.1f".format(pos.markPriceUsd)} ${pos.collateralSymbol}"
-    "nft-opensea" -> "${"%.1f".format(pos.markPriceUsd)} ${pos.collateralSymbol}"
+    "nft-sol", "nft-opensea" -> "${"%.1f".format(pos.markPriceUsd)} ${pos.collateralSymbol}"
+    "raydium-lp", "orca-lp" -> "${"%.1f".format(pos.healthFactor)}×"
     else -> "${"%.1f".format(pos.distanceToLiqPct)}%"
 }
 
@@ -178,9 +178,9 @@ private fun cardGradient(pos: MonitoredPosition): List<Color> = when {
 }
 
 private fun cardBarFill(pos: MonitoredPosition): Float = when (pos.protocol) {
-    "nft-sol" -> 0.74f
-    "nft-opensea" -> 0.68f
-    else -> (1f - (pos.distanceToLiqPct / 22.0).toFloat()).coerceIn(0.28f, 0.92f)
+    "nft-sol", "nft-opensea" -> (pos.progressScore / 100f).coerceIn(0.20f, 0.95f)
+    "raydium-lp", "orca-lp" -> (pos.healthFactor / 5.0).toFloat().coerceIn(0.22f, 0.95f)
+    else -> (1f - (pos.distanceToLiqPct / 22.0).toFloat()).coerceIn(0.20f, 0.95f)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -198,7 +198,7 @@ fun PushPalHome() {
     var serverUrl by remember {
         mutableStateOf(prefs.getString("serverUrl", BuildConfig.DEFAULT_SERVER_URL) ?: BuildConfig.DEFAULT_SERVER_URL)
     }
-    var includeDemo by remember { mutableStateOf(prefs.getBoolean("includeDemo", true)) }
+    var includeDemo by remember { mutableStateOf(false) }
     var thresholdPct by remember { mutableFloatStateOf(prefs.getFloat("threshold", 10f)) }
 
     var activeTab by remember { mutableStateOf(FilterTab.ALL) }
@@ -979,36 +979,49 @@ private fun LightRescueSheet(
             )
         }
 
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(88.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(BgCloud)
-                .padding(horizontal = 16.dp, vertical = 14.dp)
-        ) {
-            LightSparklineChart(
-                points = pos.coingeckoRisk?.sparkline ?: emptyList(),
-                markPrice = pos.markPriceUsd,
-                liqPrice = if (isNft) 0.0 else pos.liquidationPriceUsd,
-                lineColor = accent,
-                modifier = Modifier.fillMaxSize()
-            )
+        val sparkPoints = pos.coingeckoRisk?.sparkline ?: emptyList()
+        if (sparkPoints.size >= 4) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(88.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(BgCloud)
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+            ) {
+                LightSparklineChart(
+                    points = sparkPoints,
+                    markPrice = pos.markPriceUsd,
+                    liqPrice = if (isNft || isLp) 0.0 else pos.liquidationPriceUsd,
+                    lineColor = accent,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
             if (isNft) {
                 LightMetricRow("Floor", "${"%.2f".format(pos.markPriceUsd)} ${pos.collateralSymbol}")
-                LightMetricRow("Alert Trigger", "${"%.2f".format(pos.liquidationPriceUsd)} ${pos.collateralSymbol}", CoralAlert)
                 LightMetricRow("Floor USD", formatUsd(pos.sizeUsd))
-                pos.coingeckoRisk?.whaleWarning?.let { LightMetricRow("Market", it) }
+                LightMetricRow(
+                    "24h Change",
+                    "${if (pos.pnlPct >= 0) "+" else ""}${"%.1f".format(pos.pnlPct)}%",
+                    if (pos.pnlPct < 0) CoralAlert else MintText
+                )
+                pos.coingeckoRisk?.whaleWarning?.let { LightMetricRow("Stats", it) }
+            } else if (isLp) {
+                LightMetricRow("Spot", formatUsd(pos.markPriceUsd))
+                LightMetricRow("Pool TVL", formatUsd(pos.sizeUsd))
+                LightMetricRow("24h Volume", formatUsd(pos.collateralUsd))
+                LightMetricRow("Turnover", "${"%.2f".format(pos.healthFactor)}× Vol/TVL")
+                LightMetricRow(
+                    "24h Change",
+                    "${if (pos.pnlPct >= 0) "+" else ""}${"%.1f".format(pos.pnlPct)}%",
+                    if (pos.pnlPct < 0) CoralAlert else MintText
+                )
             } else {
                 LightMetricRow("Mark", formatUsd(pos.markPriceUsd))
-                LightMetricRow(
-                    if (isLp) "Range Edge" else "Liquidation",
-                    formatUsd(pos.liquidationPriceUsd),
-                    CoralAlert
-                )
+                LightMetricRow("Liquidation", formatUsd(pos.liquidationPriceUsd), CoralAlert)
                 LightMetricRow("Size", formatUsd(pos.sizeUsd))
                 LightMetricRow("Collateral", formatUsd(pos.collateralUsd))
                 pos.coingeckoRisk?.let { cg ->
@@ -1087,7 +1100,7 @@ private fun LightWalletSheet(
         OutlinedTextField(
             value = wallet,
             onValueChange = onWalletChange,
-            label = { Text("Solana Address (Read-Only)", fontSize = 12.sp) },
+            label = { Text("Solana or 0x Address (Read-Only)", fontSize = 12.sp) },
             singleLine = true,
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth(),
@@ -1137,22 +1150,6 @@ private fun LightWalletSheet(
                 color = InkDark
             )
         )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("Show Demo Feed", fontFamily = RoundedDisplayFont, fontSize = 14.sp, color = InkMuted)
-            Switch(
-                checked = includeDemo,
-                onCheckedChange = onDemoChange,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color.White,
-                    checkedTrackColor = BrandBlue
-                )
-            )
-        }
 
         Button(
             onClick = onSave,
