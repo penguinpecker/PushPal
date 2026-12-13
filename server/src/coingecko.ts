@@ -118,6 +118,7 @@ export async function fetchTokenRiskFromCoinGecko(
   let priceUsd = 0;
   let priceChange24hPct = 0;
   let poolAddress: string | null = null;
+  let poolTokenSide: "base" | "quote" = "base";
   let poolReserveUsd = 0;
   let realizedVol24hPct = 6.5; // fallback crypto daily vol %
   let anomalousTradesCount = 0;
@@ -128,28 +129,50 @@ export async function fetchTokenRiskFromCoinGecko(
     const poolsPath = `/onchain/networks/solana/tokens/${encodeURIComponent(mint)}/pools?page=1`;
     endpoints.push(poolsPath);
     const poolsData = await cgFetch<{
-      data?: Array<{ attributes?: Record<string, unknown> }>;
+      data?: Array<{
+        attributes?: Record<string, unknown>;
+        relationships?: {
+          base_token?: { data?: { id?: string } };
+          quote_token?: { data?: { id?: string } };
+        };
+      }>;
     }>(poolsPath, 45_000);
 
-    // Pick the deepest Solana pool for clean OHLCV & whale signal
+    const targetId = `solana_${mint}`;
+    // Pick the deepest Solana pool where our mint is base or quote token
     const pools = (poolsData.data || [])
-      .map((p) => p.attributes || {})
-      .sort((a, b) => toNum(b.reserve_in_usd) - toNum(a.reserve_in_usd));
+      .map((p) => {
+        const baseId = p.relationships?.base_token?.data?.id || "";
+        const quoteId = p.relationships?.quote_token?.data?.id || "";
+        const side: "base" | "quote" | null =
+          baseId === targetId ? "base" : quoteId === targetId ? "quote" : null;
+        return { attrs: p.attributes || {}, side };
+      })
+      .filter((x): x is { attrs: Record<string, unknown>; side: "base" | "quote" } => x.side !== null)
+      .sort((a, b) => toNum(b.attrs.reserve_in_usd) - toNum(a.attrs.reserve_in_usd));
 
     const best = pools[0];
     if (best) {
-      poolAddress = typeof best.address === "string" ? best.address : null;
-      poolReserveUsd = toNum(best.reserve_in_usd, 0);
-      priceUsd = toNum(best.base_token_price_usd, 0);
-      const pc = (best.price_change_percentage as Record<string, unknown>) || {};
-      priceChange24hPct = toNum(pc.h24, 0);
+      poolAddress = typeof best.attrs.address === "string" ? best.attrs.address : null;
+      poolTokenSide = best.side;
+      poolReserveUsd = toNum(best.attrs.reserve_in_usd, 0);
+      priceUsd = toNum(
+        best.side === "base"
+          ? best.attrs.base_token_price_usd
+          : best.attrs.quote_token_price_usd,
+        0
+      );
+      const pc = (best.attrs.price_change_percentage as Record<string, unknown>) || {};
+      if (best.side === "base") {
+        priceChange24hPct = toNum(pc.h24, 0);
+      }
     }
   } catch {
     // Fall back to simple/price below
   }
 
   // Fallback or cross-check with CoinGecko global spot price if known coin ID
-  if (known?.cgId && priceUsd <= 0) {
+  if (known?.cgId && (priceUsd <= 0 || poolTokenSide === "quote")) {
     try {
       const spPath = `/simple/price?ids=${known.cgId}&vs_currencies=usd&include_24hr_change=true`;
       endpoints.push(spPath);
@@ -166,7 +189,7 @@ export async function fetchTokenRiskFromCoinGecko(
 
   // Fetch hourly OHLCV + latest 300 pool trades for volatility & whale dump early warning
   if (poolAddress) {
-    const ohlcvPath = `/onchain/networks/solana/pools/${poolAddress}/ohlcv/hour?aggregate=1&limit=48&currency=usd&token=base`;
+    const ohlcvPath = `/onchain/networks/solana/pools/${poolAddress}/ohlcv/hour?aggregate=1&limit=48&currency=usd&token=${poolTokenSide}`;
     const tradesPath = `/onchain/networks/solana/pools/${poolAddress}/trades`;
     endpoints.push(ohlcvPath, tradesPath);
 
@@ -499,4 +522,99 @@ export async function fetchHyperliquidData(wallet: string): Promise<{
   }
 
   return { ethMid, solMid, userPositions };
+}
+
+export interface BatchTokenInfo {
+  mint: string;
+  symbol: string;
+  name: string;
+  priceUsd: number;
+  change24hPct: number;
+  volume24hUsd: number;
+}
+
+/**
+ * Batch-fetches real live Solana token metadata, spot USD prices, and 24h changes
+ * via CoinGecko Onchain API for up to 30 mints held by a user's wallet.
+ */
+export async function fetchSolanaTokensBatch(
+  mints: string[]
+): Promise<{ tokens: Map<string, BatchTokenInfo>; endpoints: string[] }> {
+  const unique = Array.from(new Set(mints.filter((m) => m.length >= 32))).slice(0, 30);
+  const tokens = new Map<string, BatchTokenInfo>();
+  const endpoints: string[] = [];
+  if (unique.length === 0) return { tokens, endpoints };
+
+  const joined = unique.join(",");
+  const multiPath = `/onchain/networks/solana/tokens/multi/${encodeURIComponent(joined)}`;
+  const pricePath = `/onchain/simple/networks/solana/token_price/${encodeURIComponent(joined)}?include_24hr_price_change=true`;
+  endpoints.push(multiPath, pricePath);
+
+  const [multiRes, priceRes] = await Promise.allSettled([
+    cgFetch<{
+      data?: Array<{
+        attributes?: {
+          address?: string;
+          symbol?: string;
+          name?: string;
+          price_usd?: string | number;
+          volume_usd?: { h24?: string | number };
+        };
+      }>;
+    }>(multiPath, 60_000),
+    cgFetch<{
+      data?: {
+        attributes?: {
+          token_prices?: Record<string, string | number>;
+          h24_price_change_percentage?: Record<string, string | number>;
+        };
+      };
+    }>(pricePath, 30_000),
+  ]);
+
+  const priceMap: Record<string, number> = {};
+  const ch24Map: Record<string, number> = {};
+  if (priceRes.status === "fulfilled") {
+    const attrs = priceRes.value.data?.attributes;
+    for (const [k, v] of Object.entries(attrs?.token_prices || {})) {
+      priceMap[k] = toNum(v, 0);
+    }
+    for (const [k, v] of Object.entries(attrs?.h24_price_change_percentage || {})) {
+      ch24Map[k] = toNum(v, 0);
+    }
+  }
+
+  if (multiRes.status === "fulfilled") {
+    for (const item of multiRes.value.data || []) {
+      const a = item.attributes;
+      if (!a?.address) continue;
+      const mint = a.address;
+      const known = WELL_KNOWN_MINTS[mint];
+      const priceUsd = priceMap[mint] || toNum(a.price_usd, 0);
+      tokens.set(mint, {
+        mint,
+        symbol: (a.symbol || known?.symbol || mint.slice(0, 5)).trim(),
+        name: (a.name || known?.symbol || mint.slice(0, 6)).trim(),
+        priceUsd,
+        change24hPct: ch24Map[mint] || 0,
+        volume24hUsd: toNum(a.volume_usd?.h24, 0),
+      });
+    }
+  }
+
+  for (const mint of unique) {
+    if (!tokens.has(mint) && (priceMap[mint] || WELL_KNOWN_MINTS[mint])) {
+      const known = WELL_KNOWN_MINTS[mint];
+      tokens.set(mint, {
+        mint,
+        symbol: known?.symbol || mint.slice(0, 5),
+        name: known?.symbol || mint.slice(0, 6),
+        priceUsd: priceMap[mint] || 0,
+        change24hPct: ch24Map[mint] || 0,
+        volume24hUsd: 0,
+      });
+    }
+  }
+
+  return { tokens, endpoints };
 }

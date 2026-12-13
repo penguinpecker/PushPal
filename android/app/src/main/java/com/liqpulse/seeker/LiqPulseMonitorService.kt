@@ -24,6 +24,7 @@ import okhttp3.Response
 import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
 import okhttp3.sse.EventSources
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
@@ -67,30 +68,51 @@ object PulseRepository {
 
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
         .build()
 
-    fun fetchSnapshotOnce(serverUrl: String, wallet: String, includeDemo: Boolean) {
+    fun fetchSnapshotOnce(
+        serverUrl: String,
+        wallet: String,
+        enabledApps: Set<String> = emptySet(),
+        enabledPositionIds: Set<String> = emptySet()
+    ): WalletSnapshot {
         val base = serverUrl.trimEnd('/')
         val encodedWallet = URLEncoder.encode(wallet.trim(), "UTF-8")
-        val url = "$base/api/positions?wallet=$encodedWallet&demo=$includeDemo"
-        val req = Request.Builder().url(url).get().build()
+        val sb = StringBuilder("$base/api/positions?wallet=$encodedWallet")
+        if (enabledApps.isNotEmpty()) {
+            sb.append("&apps=").append(URLEncoder.encode(enabledApps.joinToString(","), "UTF-8"))
+        }
+        if (enabledPositionIds.isNotEmpty()) {
+            sb.append("&positions=").append(URLEncoder.encode(enabledPositionIds.joinToString(","), "UTF-8"))
+        }
+        val req = Request.Builder().url(sb.toString()).get().build()
         httpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) {
                 throw IllegalStateException("HTTP ${resp.code}")
             }
             val body = resp.body?.string() ?: throw IllegalStateException("Empty body")
-            updateSnapshot(PulseParsers.parseSnapshot(body))
+            val parsed = PulseParsers.parseSnapshot(body)
+            updateSnapshot(parsed)
+            return parsed
         }
     }
 
-    fun triggerServerTestAlert(serverUrl: String, wallet: String, includeDemo: Boolean): LiquidationAlert {
+    fun triggerServerTestAlert(
+        serverUrl: String,
+        wallet: String,
+        enabledApps: Set<String> = emptySet(),
+        enabledPositionIds: Set<String> = emptySet()
+    ): LiquidationAlert {
         val base = serverUrl.trimEnd('/')
-        val payload = JSONObject()
-            .put("wallet", wallet.trim())
-            .put("demo", includeDemo)
-            .toString()
-            .toRequestBody("application/json".toMediaType())
+        val payloadObj = JSONObject().put("wallet", wallet.trim())
+        if (enabledApps.isNotEmpty()) {
+            payloadObj.put("enabledApps", JSONArray(enabledApps.toList()))
+        }
+        if (enabledPositionIds.isNotEmpty()) {
+            payloadObj.put("enabledPositionIds", JSONArray(enabledPositionIds.toList()))
+        }
+        val payload = payloadObj.toString().toRequestBody("application/json".toMediaType())
 
         val req = Request.Builder()
             .url("$base/api/alerts/test")
@@ -114,8 +136,9 @@ class LiqPulseMonitorService : Service() {
         const val ACTION_STOP = "com.liqpulse.seeker.STOP"
         const val EXTRA_SERVER_URL = "server_url"
         const val EXTRA_WALLET = "wallet"
-        const val EXTRA_DEMO = "demo"
         const val EXTRA_THRESHOLD = "threshold"
+        const val EXTRA_APPS = "apps_csv"
+        const val EXTRA_POSITIONS = "positions_csv"
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -135,10 +158,14 @@ class LiqPulseMonitorService : Service() {
         NotificationHelper.ensureChannels(this)
 
         val serverUrl = intent?.getStringExtra(EXTRA_SERVER_URL) ?: BuildConfig.DEFAULT_SERVER_URL
-        val wallet = intent?.getStringExtra(EXTRA_WALLET)
-            ?: "AYWAcsgdAfxgEq9T3UYdk3hssyFC8KfHwWm1PS9geFg6"
-        val includeDemo = intent?.getBooleanExtra(EXTRA_DEMO, true) ?: true
+        val wallet = intent?.getStringExtra(EXTRA_WALLET)?.trim().orEmpty()
+        if (wallet.isBlank()) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         val threshold = intent?.getIntExtra(EXTRA_THRESHOLD, 10) ?: 10
+        val appsCsv = intent?.getStringExtra(EXTRA_APPS).orEmpty()
+        val positionsCsv = intent?.getStringExtra(EXTRA_POSITIONS).orEmpty()
 
         val initialNotif = NotificationHelper.buildLiveProgressNotification(
             context = this,
@@ -157,7 +184,7 @@ class LiqPulseMonitorService : Service() {
 
         running = true
         PulseRepository.setMonitoring(true)
-        connectSse(serverUrl, wallet, includeDemo, threshold)
+        connectSse(serverUrl, wallet, threshold, appsCsv, positionsCsv)
 
         return START_STICKY
     }
@@ -165,8 +192,9 @@ class LiqPulseMonitorService : Service() {
     private fun connectSse(
         serverUrl: String,
         wallet: String,
-        includeDemo: Boolean,
-        threshold: Int
+        threshold: Int,
+        appsCsv: String,
+        positionsCsv: String
     ) {
         activeSource?.cancel()
         PulseRepository.setConnectionState("Syncing")
@@ -180,10 +208,16 @@ class LiqPulseMonitorService : Service() {
 
         val base = serverUrl.trimEnd('/')
         val encodedWallet = URLEncoder.encode(wallet.trim(), "UTF-8")
-        val url = "$base/api/stream?wallet=$encodedWallet&demo=$includeDemo&threshold=$threshold"
+        val sb = StringBuilder("$base/api/stream?wallet=$encodedWallet&threshold=$threshold")
+        if (appsCsv.isNotBlank()) {
+            sb.append("&apps=").append(URLEncoder.encode(appsCsv, "UTF-8"))
+        }
+        if (positionsCsv.isNotBlank()) {
+            sb.append("&positions=").append(URLEncoder.encode(positionsCsv, "UTF-8"))
+        }
 
         val request = Request.Builder()
-            .url(url)
+            .url(sb.toString())
             .header("Accept", "text/event-stream")
             .build()
 
@@ -236,7 +270,7 @@ class LiqPulseMonitorService : Service() {
                     serviceScope.launch {
                         delay(5000)
                         if (running) {
-                            connectSse(serverUrl, wallet, includeDemo, threshold)
+                            connectSse(serverUrl, wallet, threshold, appsCsv, positionsCsv)
                         }
                     }
                 }

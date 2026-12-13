@@ -22,10 +22,28 @@ const DEFAULT_LIVE_WALLET = "AYWAcsgdAfxgEq9T3UYdk3hssyFC8KfHwWm1PS9geFg6";
 interface SseClient {
   id: string;
   wallet: string;
-  includeDemo: boolean;
   alertThresholdPct: number;
+  enabledApps?: Set<string>;
+  enabledPositionIds?: Set<string>;
   res: express.Response;
   lastAlertSentAt: number;
+}
+
+function parseCsvSet(raw: unknown): Set<string> | undefined {
+  if (typeof raw !== "string") return undefined;
+  const items = raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return items.length > 0 ? new Set(items) : undefined;
+}
+
+function parseArraySet(raw: unknown): Set<string> | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const items = raw
+    .map((s) => String(s || "").trim())
+    .filter(Boolean);
+  return items.length > 0 ? new Set(items) : undefined;
 }
 
 interface RegisteredDevice {
@@ -63,36 +81,66 @@ function maybeBuildAlert(
   const top = snapshot.mostAtRisk;
   if (!top) return null;
 
-  const isBreach =
-    top.distanceToLiqPct <= thresholdPct ||
-    top.sigmaToLiq <= 1.0 ||
-    Boolean(top.coingeckoRisk?.whaleWarning && top.distanceToLiqPct <= thresholdPct * 1.5);
+  const isLeveraged =
+    top.side === "long" || top.side === "short" || top.side === "lending";
 
-  if (!isBreach) return null;
+  if (isLeveraged) {
+    const isBreach =
+      top.distanceToLiqPct <= thresholdPct ||
+      top.sigmaToLiq <= 1.0 ||
+      Boolean(
+        top.coingeckoRisk?.whaleWarning &&
+          top.distanceToLiqPct <= thresholdPct * 1.5
+      );
+    if (!isBreach) return null;
 
-  const severity: "WARNING" | "CRITICAL" =
-    top.distanceToLiqPct <= Math.min(5, thresholdPct * 0.5) || top.sigmaToLiq <= 0.75
-      ? "CRITICAL"
-      : "WARNING";
+    const severity: "WARNING" | "CRITICAL" =
+      top.distanceToLiqPct <= Math.min(5, thresholdPct * 0.5) ||
+      top.sigmaToLiq <= 0.75
+        ? "CRITICAL"
+        : "WARNING";
 
-  return {
-    alertId: crypto.randomUUID(),
-    wallet: snapshot.wallet,
-    positionId: top.id,
-    protocolLabel: top.protocolLabel,
-    marketLabel: top.marketLabel,
-    severity,
-    title:
-      severity === "CRITICAL"
-        ? `LIQUIDATION IMMINENT · ${top.marketLabel}`
-        : `Margin Warning · ${top.marketLabel}`,
-    body: `${top.distanceToLiqPct.toFixed(1)}% to liquidation (${top.sigmaToLiq.toFixed(1)}σ CoinGecko vol) · Health ${top.progressScore}/100${top.coingeckoRisk?.whaleWarning ? ` · ${top.coingeckoRisk.whaleWarning}` : ""}`,
-    progressScore: top.progressScore,
-    distanceToLiqPct: top.distanceToLiqPct,
-    sigmaToLiq: top.sigmaToLiq,
-    rescueUrl: top.rescueUrl,
-    createdAt: new Date().toISOString(),
-  };
+    return {
+      alertId: crypto.randomUUID(),
+      wallet: snapshot.wallet,
+      positionId: top.id,
+      protocolLabel: top.protocolLabel,
+      marketLabel: top.marketLabel,
+      severity,
+      title:
+        severity === "CRITICAL"
+          ? `Close to Liq · ${top.marketLabel}`
+          : `Margin Warning · ${top.marketLabel}`,
+      body: `${top.distanceToLiqPct.toFixed(1)}% to liquidation (${top.sigmaToLiq.toFixed(1)}σ vol)`,
+      progressScore: top.progressScore,
+      distanceToLiqPct: top.distanceToLiqPct,
+      sigmaToLiq: top.sigmaToLiq,
+      rescueUrl: top.rescueUrl,
+      createdAt: new Date().toISOString(),
+    };
+  }
+
+  if (top.side === "spot" && Math.abs(top.pnlPct) >= thresholdPct) {
+    const severity: "WARNING" | "CRITICAL" =
+      Math.abs(top.pnlPct) >= thresholdPct * 1.5 ? "CRITICAL" : "WARNING";
+    return {
+      alertId: crypto.randomUUID(),
+      wallet: snapshot.wallet,
+      positionId: top.id,
+      protocolLabel: top.protocolLabel,
+      marketLabel: top.marketLabel,
+      severity,
+      title: `Price Move · ${top.marketSymbol}`,
+      body: `${top.pnlPct >= 0 ? "+" : ""}${top.pnlPct.toFixed(1)}% 24h · $${top.markPriceUsd >= 1 ? top.markPriceUsd.toFixed(2) : top.markPriceUsd.toFixed(4)}`,
+      progressScore: top.progressScore,
+      distanceToLiqPct: Math.abs(top.pnlPct),
+      sigmaToLiq: top.sigmaToLiq,
+      rescueUrl: top.rescueUrl,
+      createdAt: new Date().toISOString(),
+    };
+  }
+
+  return null;
 }
 
 // Health check for Railway
@@ -108,11 +156,21 @@ app.get("/health", (_req, res) => {
   });
 });
 
-// Pull live snapshot (100% real mainnet + CoinGecko data, zero simulated positions)
+// Pull live snapshot (100% real wallet-owned on-chain + CoinGecko data, zero fake positions)
 app.get("/api/positions", async (req, res) => {
   try {
-    const wallet = String(req.query.wallet || DEFAULT_LIVE_WALLET).trim();
-    const snapshot = await buildWalletSnapshot({ wallet });
+    const wallet = String(req.query.wallet || "").trim();
+    if (!wallet) {
+      res.status(400).json({ error: "wallet query parameter is required" });
+      return;
+    }
+    const enabledApps = parseCsvSet(req.query.apps);
+    const enabledPositionIds = parseCsvSet(req.query.positions);
+    const snapshot = await buildWalletSnapshot({
+      wallet,
+      enabledApps,
+      enabledPositionIds,
+    });
     res.json(snapshot);
   } catch (err) {
     res.status(502).json({
@@ -128,6 +186,8 @@ app.get("/api/stream", async (req, res) => {
     1,
     Math.min(50, Number(req.query.threshold || 10))
   );
+  const enabledApps = parseCsvSet(req.query.apps);
+  const enabledPositionIds = parseCsvSet(req.query.positions);
 
   res.setHeader("Content-Type", "text/event-stream");
   res.setHeader("Cache-Control", "no-cache, no-transform");
@@ -139,8 +199,9 @@ app.get("/api/stream", async (req, res) => {
   const client: SseClient = {
     id: clientId,
     wallet,
-    includeDemo: false,
     alertThresholdPct,
+    enabledApps,
+    enabledPositionIds,
     res,
     lastAlertSentAt: 0,
   };
@@ -150,6 +211,8 @@ app.get("/api/stream", async (req, res) => {
     try {
       const snapshot = await buildWalletSnapshot({
         wallet: client.wallet,
+        enabledApps: client.enabledApps,
+        enabledPositionIds: client.enabledPositionIds,
       });
       res.write(`event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`);
 
@@ -210,28 +273,48 @@ app.post("/api/devices/register", (req, res) => {
   });
 });
 
-// Trigger an immediate CRITICAL liquidation push alert to connected Seeker app(s)
+// Trigger an immediate push alert for the user's highest-priority enabled position
 app.post("/api/alerts/test", async (req, res) => {
   try {
     const wallet = String(req.body?.wallet || DEFAULT_LIVE_WALLET).trim();
-    const snapshot = await buildWalletSnapshot({ wallet });
+    const enabledApps = parseArraySet(req.body?.enabledApps);
+    const enabledPositionIds = parseArraySet(req.body?.enabledPositionIds);
+    const snapshot = await buildWalletSnapshot({
+      wallet,
+      enabledApps,
+      enabledPositionIds,
+    });
     const top = snapshot.mostAtRisk;
+
+    const title = top
+      ? top.side === "nft"
+        ? `Floor Alert · ${top.marketSymbol}`
+        : top.side === "spot"
+          ? `Price Move · ${top.marketSymbol}`
+          : `Close to Liq · ${top.marketLabel}`
+      : "PushPal · Alert Test";
+
+    const body = top
+      ? top.side === "nft"
+        ? `Floor ${top.markPriceUsd.toFixed(2)} SOL ($${top.collateralUsd.toFixed(0)}) on Magic Eden`
+        : top.side === "spot"
+          ? `$${top.markPriceUsd >= 1 ? top.markPriceUsd.toFixed(2) : top.markPriceUsd.toFixed(4)} (${top.pnlPct >= 0 ? "+" : ""}${top.pnlPct.toFixed(1)}% 24h)`
+          : `${top.distanceToLiqPct.toFixed(1)}% to liquidation · Mark $${top.markPriceUsd >= 1 ? top.markPriceUsd.toFixed(2) : top.markPriceUsd.toFixed(4)} → Liq $${top.liquidationPriceUsd >= 1 ? top.liquidationPriceUsd.toFixed(2) : top.liquidationPriceUsd.toFixed(4)}`
+      : "PushPal alert channel is connected and ready.";
 
     const alert: LiquidationAlertEvent = {
       alertId: crypto.randomUUID(),
       wallet,
       positionId: top?.id || "test-alert",
-      protocolLabel: top?.protocolLabel || "Kamino Lend",
-      marketLabel: top?.marketLabel || "SOL / USDC Vault",
-      severity: "CRITICAL",
-      title: `LIQUIDATION ALERT · ${top?.marketLabel || "SOL / USDC"}`,
-      body: top
-        ? `Only ${top.distanceToLiqPct.toFixed(1)}% from liquidation (${top.sigmaToLiq.toFixed(1)}σ CoinGecko vol) · Mark $${top.markPriceUsd >= 1 ? top.markPriceUsd.toFixed(2) : top.markPriceUsd.toFixed(4)} → Liq $${top.liquidationPriceUsd >= 1 ? top.liquidationPriceUsd.toFixed(2) : top.liquidationPriceUsd.toFixed(4)}`
-        : "Test liquidation alert dispatched from LiqPulse Railway server.",
-      progressScore: top?.progressScore ?? 14,
-      distanceToLiqPct: top?.distanceToLiqPct ?? 2.4,
-      sigmaToLiq: top?.sigmaToLiq ?? 0.4,
-      rescueUrl: top?.rescueUrl || "https://app.kamino.finance/lending",
+      protocolLabel: top?.protocolLabel || "PushPal",
+      marketLabel: top?.marketLabel || "Wallet Watch",
+      severity: top?.riskLevel === "CRITICAL" ? "CRITICAL" : "WARNING",
+      title,
+      body,
+      progressScore: top?.progressScore ?? 50,
+      distanceToLiqPct: top?.distanceToLiqPct ?? 0,
+      sigmaToLiq: top?.sigmaToLiq ?? 1,
+      rescueUrl: top?.rescueUrl || "https://jup.ag",
       createdAt: new Date().toISOString(),
     };
 
@@ -323,21 +406,22 @@ app.get("/", (_req, res) => {
       if (p.protocol === "nft-opensea") return { name: p.marketLabel.split("·")[0].trim(), sym: "OS", grad: "linear-gradient(90deg,#2081E2,#60A5FA)" };
       if (p.marketSymbol === "BTC") return { name: "Bitcoin", sym: "₿", grad: "linear-gradient(90deg,#F7931A,#FFB347)" };
       if (p.marketSymbol === "JUP") return { name: "Jupiter", sym: "J", grad: "linear-gradient(90deg,#2CC896,#5AE8B5)" };
+      if (p.protocol === "solana-wallet") return { name: p.marketSymbol, sym: p.marketSymbol.slice(0,2), grad: "linear-gradient(90deg,#2474FF,#3E8BFF)" };
       return { name: p.marketSymbol, sym: p.marketSymbol.slice(0,2), grad: "linear-gradient(90deg,#2474FF,#3E8BFF)" };
     }
     function connect() {
       if (es) es.close();
       const w = document.getElementById("wallet").value.trim();
-      es = new EventSource("/api/stream?wallet=" + encodeURIComponent(w) + "&demo=true&threshold=10");
+      es = new EventSource("/api/stream?wallet=" + encodeURIComponent(w) + "&threshold=10");
       es.addEventListener("snapshot", (ev) => {
         const s = JSON.parse(ev.data);
         document.getElementById("status").textContent = "Live";
         document.getElementById("positions").innerHTML = s.positions.map((p) => {
           const st = styleFor(p);
           const isNft = p.protocol === "nft-sol" || p.protocol === "nft-opensea";
-          const isLp = p.protocol === "raydium-lp" || p.protocol === "orca-lp";
-          const right = isNft ? p.markPriceUsd.toFixed(1) + " " + p.collateralSymbol : isLp ? p.healthFactor.toFixed(1) + "×" : p.distanceToLiqPct.toFixed(1) + "%";
-          const fill = isNft ? Math.max(20, Math.min(95, p.progressScore)) : isLp ? Math.max(22, Math.min(95, Math.round((p.healthFactor / 5) * 100))) : Math.max(20, Math.min(95, Math.round((1 - p.distanceToLiqPct / 22) * 100)));
+          const isSpot = p.protocol === "solana-wallet";
+          const right = isNft ? p.markPriceUsd.toFixed(1) + " " + p.collateralSymbol : isSpot ? "$" + Math.round(p.sizeUsd).toLocaleString() : p.distanceToLiqPct.toFixed(1) + "%";
+          const fill = isNft || isSpot ? Math.max(20, Math.min(95, p.progressScore)) : Math.max(20, Math.min(95, Math.round((1 - p.distanceToLiqPct / 22) * 100)));
           return '<a href="' + p.rescueUrl + '" target="_blank" style="text-decoration:none;color:inherit;">' +
             '<div class="card">' +
               '<div class="ico" style="background:' + st.grad + '">' + st.sym + '</div>' +

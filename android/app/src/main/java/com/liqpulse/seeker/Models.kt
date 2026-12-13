@@ -46,6 +46,7 @@ data class WalletSnapshot(
     val fetchedAt: String,
     val apiTier: String,
     val positions: List<MonitoredPosition>,
+    val mostAtRisk: MonitoredPosition?,
     val overallProgress: Int,
     val overallRisk: String,
     val notificationTitle: String,
@@ -64,6 +65,59 @@ data class LiquidationAlert(
 )
 
 object PulseParsers {
+    private fun parsePosition(p: JSONObject, fallbackIndex: Int): MonitoredPosition {
+        val cgObj = p.optJSONObject("coingeckoRisk")
+        val cgRisk = if (cgObj != null) {
+            val warn = cgObj.optString("whaleWarning", "").takeIf { it.isNotBlank() && it != "null" }
+            val sparkArr = cgObj.optJSONArray("sparkline")
+            val spark = mutableListOf<Double>()
+            if (sparkArr != null) {
+                for (j in 0 until sparkArr.length()) {
+                    val v = sparkArr.optDouble(j, Double.NaN)
+                    if (!v.isNaN() && v > 0) spark.add(v)
+                }
+            }
+            CoinGeckoRisk(
+                symbol = cgObj.optString("symbol", ""),
+                priceUsd = cgObj.optDouble("priceUsd", 0.0),
+                priceChange24hPct = cgObj.optDouble("priceChange24hPct", 0.0),
+                realizedVol24hPct = cgObj.optDouble("realizedVol24hPct", 0.0),
+                anomalousTradesCount = cgObj.optInt("anomalousTradesCount", 0),
+                largestSellTvlPct = cgObj.optDouble("largestSellTvlPct", 0.0),
+                whaleWarning = warn,
+                sparkline = spark
+            )
+        } else null
+
+        return MonitoredPosition(
+            id = p.optString("id", "pos-$fallbackIndex"),
+            protocol = p.optString("protocol", "kamino"),
+            protocolLabel = p.optString("protocolLabel", "Solana DeFi"),
+            marketLabel = p.optString("marketLabel", "SOL / USDC"),
+            side = p.optString("side", "lending"),
+            isLiveOnchain = p.optBoolean("isLiveOnchain", true),
+            collateralSymbol = p.optString("collateralSymbol", "SOL"),
+            marketSymbol = p.optString("marketSymbol", "SOL"),
+            sizeUsd = p.optDouble("sizeUsd", 0.0),
+            collateralUsd = p.optDouble("collateralUsd", 0.0),
+            debtUsd = p.optDouble("debtUsd", 0.0),
+            leverage = p.optDouble("leverage", 1.0),
+            entryPriceUsd = p.optDouble("entryPriceUsd", 0.0),
+            markPriceUsd = p.optDouble("markPriceUsd", 0.0),
+            liquidationPriceUsd = p.optDouble("liquidationPriceUsd", 0.0),
+            pnlUsd = p.optDouble("pnlUsd", 0.0),
+            pnlPct = p.optDouble("pnlPct", 0.0),
+            healthFactor = p.optDouble("healthFactor", 1.5),
+            distanceToLiqPct = p.optDouble("distanceToLiqPct", 10.0),
+            sigmaToLiq = p.optDouble("sigmaToLiq", 1.5),
+            progressScore = p.optInt("progressScore", 50),
+            riskLevel = p.optString("riskLevel", "WATCH"),
+            rescueUrl = p.optString("rescueUrl", "https://jup.ag"),
+            rescueLabel = p.optString("rescueLabel", "Open"),
+            coingeckoRisk = cgRisk
+        )
+    }
+
     fun parseSnapshot(raw: String): WalletSnapshot {
         val obj = JSONObject(raw)
         val arr = obj.optJSONArray("positions")
@@ -71,71 +125,23 @@ object PulseParsers {
 
         if (arr != null) {
             for (i in 0 until arr.length()) {
-                val p = arr.getJSONObject(i)
-                val cgObj = p.optJSONObject("coingeckoRisk")
-                val cgRisk = if (cgObj != null) {
-                    val warn = cgObj.optString("whaleWarning", "").takeIf { it.isNotBlank() && it != "null" }
-                    val sparkArr = cgObj.optJSONArray("sparkline")
-                    val spark = mutableListOf<Double>()
-                    if (sparkArr != null) {
-                        for (j in 0 until sparkArr.length()) {
-                            val v = sparkArr.optDouble(j, Double.NaN)
-                            if (!v.isNaN() && v > 0) spark.add(v)
-                        }
-                    }
-                    CoinGeckoRisk(
-                        symbol = cgObj.optString("symbol", ""),
-                        priceUsd = cgObj.optDouble("priceUsd", 0.0),
-                        priceChange24hPct = cgObj.optDouble("priceChange24hPct", 0.0),
-                        realizedVol24hPct = cgObj.optDouble("realizedVol24hPct", 0.0),
-                        anomalousTradesCount = cgObj.optInt("anomalousTradesCount", 0),
-                        largestSellTvlPct = cgObj.optDouble("largestSellTvlPct", 0.0),
-                        whaleWarning = warn,
-                        sparkline = spark
-                    )
-                } else null
-
-                positions.add(
-                    MonitoredPosition(
-                        id = p.optString("id", "pos-$i"),
-                        protocol = p.optString("protocol", "kamino"),
-                        protocolLabel = p.optString("protocolLabel", "Solana DeFi"),
-                        marketLabel = p.optString("marketLabel", "SOL / USDC"),
-                        side = p.optString("side", "lending"),
-                        isLiveOnchain = p.optBoolean("isLiveOnchain", false),
-                        collateralSymbol = p.optString("collateralSymbol", "SOL"),
-                        marketSymbol = p.optString("marketSymbol", "SOL"),
-                        sizeUsd = p.optDouble("sizeUsd", 0.0),
-                        collateralUsd = p.optDouble("collateralUsd", 0.0),
-                        debtUsd = p.optDouble("debtUsd", 0.0),
-                        leverage = p.optDouble("leverage", 1.0),
-                        entryPriceUsd = p.optDouble("entryPriceUsd", 0.0),
-                        markPriceUsd = p.optDouble("markPriceUsd", 0.0),
-                        liquidationPriceUsd = p.optDouble("liquidationPriceUsd", 0.0),
-                        pnlUsd = p.optDouble("pnlUsd", 0.0),
-                        pnlPct = p.optDouble("pnlPct", 0.0),
-                        healthFactor = p.optDouble("healthFactor", 1.5),
-                        distanceToLiqPct = p.optDouble("distanceToLiqPct", 10.0),
-                        sigmaToLiq = p.optDouble("sigmaToLiq", 1.5),
-                        progressScore = p.optInt("progressScore", 50),
-                        riskLevel = p.optString("riskLevel", "WATCH"),
-                        rescueUrl = p.optString("rescueUrl", "https://app.kamino.finance/lending"),
-                        rescueLabel = p.optString("rescueLabel", "Rescue Position"),
-                        coingeckoRisk = cgRisk
-                    )
-                )
+                positions.add(parsePosition(arr.getJSONObject(i), i))
             }
         }
+
+        val mostAtRiskObj = obj.optJSONObject("mostAtRisk")
+        val mostAtRisk = mostAtRiskObj?.let { parsePosition(it, 0) }
 
         return WalletSnapshot(
             wallet = obj.optString("wallet", ""),
             fetchedAt = obj.optString("fetchedAt", ""),
             apiTier = obj.optString("apiTier", "demo"),
             positions = positions,
+            mostAtRisk = mostAtRisk,
             overallProgress = obj.optInt("overallProgress", 100),
             overallRisk = obj.optString("overallRisk", "SAFE"),
-            notificationTitle = obj.optString("notificationTitle", "LiqPulse Active"),
-            notificationBody = obj.optString("notificationBody", "Monitoring Kamino & Jupiter Perps")
+            notificationTitle = obj.optString("notificationTitle", "PushPal · Watching"),
+            notificationBody = obj.optString("notificationBody", "Live Solana position bar")
         )
     }
 
@@ -143,12 +149,12 @@ object PulseParsers {
         val obj = JSONObject(raw)
         return LiquidationAlert(
             alertId = obj.optString("alertId", System.currentTimeMillis().toString()),
-            severity = obj.optString("severity", "CRITICAL"),
-            title = obj.optString("title", "Liquidation Warning"),
-            body = obj.optString("body", "Your Solana position is approaching liquidation."),
-            progressScore = obj.optInt("progressScore", 15),
-            distanceToLiqPct = obj.optDouble("distanceToLiqPct", 3.0),
-            rescueUrl = obj.optString("rescueUrl", "https://app.kamino.finance/lending"),
+            severity = obj.optString("severity", "WARNING"),
+            title = obj.optString("title", "PushPal Alert"),
+            body = obj.optString("body", "Position update"),
+            progressScore = obj.optInt("progressScore", 50),
+            distanceToLiqPct = obj.optDouble("distanceToLiqPct", 0.0),
+            rescueUrl = obj.optString("rescueUrl", "https://jup.ag"),
             createdAt = obj.optString("createdAt", "")
         )
     }

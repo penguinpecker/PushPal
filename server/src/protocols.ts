@@ -1,8 +1,7 @@
 import {
   WELL_KNOWN_MINTS,
   fetchHyperliquidData,
-  fetchNftFloor,
-  fetchRealClmmPools,
+  fetchSolanaTokensBatch,
   fetchTokenRiskFromCoinGecko,
   getCoinGeckoConfig,
 } from "./coingecko.js";
@@ -15,12 +14,28 @@ import type {
 const KAMINO_MAIN_MARKET = "7u3HeHxYDLhnCoErrtycNokbQYbWGzLs6JSDqGAv5PfF";
 const SOL_MINT = "So11111111111111111111111111111111111111112";
 const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+const SOLANA_RPC =
+  process.env.SOLANA_RPC_URL?.trim() || "https://api.mainnet-beta.solana.com";
+const SPL_TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 
 interface KaminoReserveInfo {
   reserve: string;
   liquidityToken: string;
   liquidityTokenMint: string;
   maxLtv: number;
+}
+
+interface WalletSplBalance {
+  mint: string;
+  uiAmount: number;
+}
+
+interface WalletNftGroup {
+  collection: string;
+  collectionName: string;
+  count: number;
+  floorSol: number;
+  listedCount: number | null;
 }
 
 let kaminoMarketsCache: { ids: string[]; expiresAt: number } | null = null;
@@ -36,6 +51,10 @@ function toNum(v: unknown, fallback = 0): number {
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
+}
+
+function isSolanaAddress(wallet: string): boolean {
+  return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(wallet);
 }
 
 function classifyRisk(distanceToLiqPct: number, sigmaToLiq: number): RiskLevel {
@@ -106,7 +125,7 @@ async function getKaminoReserves(): Promise<Map<string, KaminoReserveInfo>> {
 async function fetchJupiterPerpsPositions(
   wallet: string
 ): Promise<Array<Record<string, unknown>>> {
-  if (!wallet || wallet.startsWith("0x")) return [];
+  if (!isSolanaAddress(wallet)) return [];
   try {
     const res = await fetch(
       `https://perps-api.jup.ag/v1/positions?walletAddress=${encodeURIComponent(wallet)}`,
@@ -125,7 +144,7 @@ async function fetchJupiterPerpsPositions(
 async function fetchKaminoObligationsAllMarkets(
   wallet: string
 ): Promise<Array<Record<string, unknown>>> {
-  if (!wallet || wallet.startsWith("0x")) return [];
+  if (!isSolanaAddress(wallet)) return [];
   const marketIds = await getKaminoMarketIds();
   const results = await Promise.all(
     marketIds.map(async (market) => {
@@ -145,34 +164,203 @@ async function fetchKaminoObligationsAllMarkets(
   return results.flat();
 }
 
+async function fetchSolanaWalletBalances(wallet: string): Promise<{
+  solBalance: number;
+  splBalances: WalletSplBalance[];
+}> {
+  if (!isSolanaAddress(wallet)) return { solBalance: 0, splBalances: [] };
+  try {
+    const [balRes, tokRes] = await Promise.all([
+      fetch(SOLANA_RPC, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "getBalance",
+          params: [wallet],
+        }),
+      }),
+      fetch(SOLANA_RPC, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "getTokenAccountsByOwner",
+          params: [
+            wallet,
+            { programId: SPL_TOKEN_PROGRAM },
+            { encoding: "jsonParsed" },
+          ],
+        }),
+      }),
+    ]);
+
+    let solBalance = 0;
+    if (balRes.ok) {
+      const bj = (await balRes.json()) as { result?: { value?: number } };
+      solBalance = toNum(bj.result?.value, 0) / 1e9;
+    }
+
+    const byMint = new Map<string, number>();
+    if (tokRes.ok) {
+      const tj = (await tokRes.json()) as {
+        result?: {
+          value?: Array<{
+            account?: {
+              data?: {
+                parsed?: {
+                  info?: {
+                    mint?: string;
+                    tokenAmount?: { uiAmount?: number; decimals?: number };
+                  };
+                };
+              };
+            };
+          }>;
+        };
+      };
+      for (const item of tj.result?.value || []) {
+        const info = item.account?.data?.parsed?.info;
+        const mint = info?.mint;
+        const ui = toNum(info?.tokenAmount?.uiAmount, 0);
+        const decimals = toNum(info?.tokenAmount?.decimals, 0);
+        // Skip NFTs (decimals == 0 and ui == 1) and zero balances
+        if (!mint || ui <= 0 || (decimals === 0 && ui <= 1)) continue;
+        byMint.set(mint, (byMint.get(mint) || 0) + ui);
+      }
+    }
+
+    const splBalances = Array.from(byMint.entries())
+      .map(([mint, uiAmount]) => ({ mint, uiAmount }))
+      .slice(0, 28);
+
+    return { solBalance, splBalances };
+  } catch {
+    return { solBalance: 0, splBalances: [] };
+  }
+}
+
+async function fetchWalletMagicEdenNfts(wallet: string): Promise<WalletNftGroup[]> {
+  if (!isSolanaAddress(wallet)) return [];
+  try {
+    const res = await fetch(
+      `https://api-mainnet.magiceden.dev/v2/wallets/${encodeURIComponent(wallet)}/tokens?limit=30`,
+      { headers: { accept: "application/json", "user-agent": "PushPal/1.0" } }
+    );
+    if (!res.ok) return [];
+    const tokens = (await res.json()) as Array<{
+      collection?: string;
+      collectionName?: string;
+      name?: string;
+    }>;
+    if (!Array.isArray(tokens) || tokens.length === 0) return [];
+
+    const grouped = new Map<string, { name: string; count: number }>();
+    for (const t of tokens) {
+      const sym = (t.collection || "").trim();
+      if (!sym) continue;
+      const existing = grouped.get(sym);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        grouped.set(sym, {
+          name: (t.collectionName || sym.replace(/_/g, " ")).trim(),
+          count: 1,
+        });
+      }
+    }
+
+    const topCollections = Array.from(grouped.entries()).slice(0, 4);
+    const statsList = await Promise.all(
+      topCollections.map(async ([collection, info]) => {
+        try {
+          const sr = await fetch(
+            `https://api-mainnet.magiceden.dev/v2/collections/${encodeURIComponent(collection)}/stats`,
+            { headers: { accept: "application/json", "user-agent": "PushPal/1.0" } }
+          );
+          if (!sr.ok) return null;
+          const st = (await sr.json()) as Record<string, unknown>;
+          const floorSol = toNum(st.floorPrice, 0) / 1e9;
+          if (floorSol <= 0) return null;
+          const listed = toNum(st.listedCount, -1);
+          return {
+            collection,
+            collectionName: info.name,
+            count: info.count,
+            floorSol: Number(floorSol.toFixed(2)),
+            listedCount: listed >= 0 ? listed : null,
+          } as WalletNftGroup;
+        } catch {
+          return null;
+        }
+      })
+    );
+
+    return statsList
+      .filter((x): x is WalletNftGroup => x !== null)
+      .sort((a, b) => b.floorSol * b.count - a.floorSol * a.count);
+  } catch {
+    return [];
+  }
+}
+
+export function filterEnabledPositions(
+  positions: MonitoredPosition[],
+  enabledApps?: Set<string>,
+  enabledPositionIds?: Set<string>
+): MonitoredPosition[] {
+  let list = positions;
+  if (enabledApps && enabledApps.size > 0) {
+    list = list.filter((p) => enabledApps.has(p.protocol));
+  }
+  if (enabledPositionIds && enabledPositionIds.size > 0) {
+    list = list.filter((p) => enabledPositionIds.has(p.id));
+  }
+  return list;
+}
+
 /**
- * 100% REAL LIVE DATA ONLY — ZERO fake/simulated positions.
- * Fetches real open on-chain wallet positions (Jupiter Perps, Kamino Lending across all markets,
- * Hyperliquid for 0x wallets) plus live real Solana LP pools (Raydium CLMM, Orca) and
- * live real NFT floors (Magic Eden Mad Lads, OpenSea Pudgy Penguins via CoinGecko).
+ * 100% REAL WALLET-OWNED ON-CHAIN DATA ONLY — ZERO fake/simulated/unrelated positions.
+ * Discovers real positions owned by `wallet` across:
+ *   - Jupiter Perps
+ *   - Kamino Lending (all mainnet markets)
+ *   - Hyperliquid Perps (0x wallets)
+ *   - Magic Eden NFTs owned by wallet (live floor prices)
+ *   - Solana Wallet Spot Holdings (SOL + SPL tokens priced via CoinGecko Onchain API)
  */
 export async function buildWalletSnapshot(options: {
   wallet: string;
+  enabledApps?: Set<string>;
+  enabledPositionIds?: Set<string>;
 }): Promise<WalletSnapshot> {
   const wallet = options.wallet.trim();
   const endpointsUsed = new Set<string>();
   const positions: MonitoredPosition[] = [];
   const nowIso = new Date().toISOString();
 
-  const [jupRaw, kaminoRaw, reserves, hlData, clmmRes, madLadsRes, pudgyRes] =
+  const [jupRaw, kaminoRaw, reserves, hlData, balances, walletNfts] =
     await Promise.all([
       fetchJupiterPerpsPositions(wallet),
       fetchKaminoObligationsAllMarkets(wallet),
       getKaminoReserves(),
       fetchHyperliquidData(wallet),
-      fetchRealClmmPools(),
-      fetchNftFloor("mad-lads", "mad_lads", "https://magiceden.io/marketplace/mad_lads"),
-      fetchNftFloor("pudgy-penguins", "", "https://opensea.io/collection/pudgypenguins"),
+      fetchSolanaWalletBalances(wallet),
+      fetchWalletMagicEdenNfts(wallet),
     ]);
 
-  clmmRes.endpoints.forEach((e) => endpointsUsed.add(e));
-  madLadsRes.endpoints.forEach((e) => endpointsUsed.add(e));
-  pudgyRes.endpoints.forEach((e) => endpointsUsed.add(e));
+  // Batch-price SOL + all SPL tokens held by this wallet via CoinGecko Onchain API
+  const mintsToPrice = new Set<string>();
+  if (balances.solBalance > 0 || walletNfts.length > 0) {
+    mintsToPrice.add(SOL_MINT);
+  }
+  for (const b of balances.splBalances) {
+    mintsToPrice.add(b.mint);
+  }
+  const batchRes = await fetchSolanaTokensBatch(Array.from(mintsToPrice));
+  batchRes.endpoints.forEach((e) => endpointsUsed.add(e));
+  const solUsdPrice = batchRes.tokens.get(SOL_MINT)?.priceUsd || 0;
 
   // 1. REAL LIVE Jupiter Perps positions on watched Solana wallet
   for (const raw of jupRaw) {
@@ -263,7 +451,10 @@ export async function buildWalletSnapshot(options: {
           : entry;
     const dist =
       liq > 0 && mark > 0
-        ? Math.max(0, side === "long" ? ((mark - liq) / mark) * 100 : ((liq - mark) / mark) * 100)
+        ? Math.max(
+            0,
+            side === "long" ? ((mark - liq) / mark) * 100 : ((liq - mark) / mark) * 100
+          )
         : 25;
 
     const mint =
@@ -393,143 +584,222 @@ export async function buildWalletSnapshot(options: {
     });
   }
 
-  // 4. REAL LIVE Solana Concentrated LP Pools (Raydium CLMM & Orca from CoinGecko Onchain API — real TVL, Vol, Price, 24h %)
-  for (const pool of clmmRes.pools) {
-    const { risk: cgRisk, endpoints } = await fetchTokenRiskFromCoinGecko(
-      pool.baseMint,
-      pool.baseSymbol
-    );
-    endpoints.forEach((e) => endpointsUsed.add(e));
-
-    const absCh = Math.abs(pool.priceChange24hPct);
-    const riskLevel: RiskLevel =
-      absCh >= 12 ? "CRITICAL" : absCh >= 6 ? "WARNING" : "WATCH";
-    const progressScore = Math.round(clamp(100 - absCh * 4, 15, 95));
-
+  // 4. REAL LIVE Magic Eden NFTs owned by this wallet
+  for (const nft of walletNfts) {
+    const floorUsd = solUsdPrice > 0 ? nft.floorSol * solUsdPrice : 0;
+    const totalUsd = floorUsd * nft.count;
     positions.push({
-      id: `pool-${pool.address}`,
-      protocol: pool.dex,
-      protocolLabel: pool.dexLabel,
-      marketLabel: `${pool.name} · ${pool.turnover24h.toFixed(1)}x Vol/TVL`,
-      side: "lp",
-      isLiveOnchain: true,
-      collateralSymbol: "USD",
-      collateralMint: USDC_MINT,
-      marketSymbol: pool.baseSymbol,
-      marketMint: pool.baseMint,
-      sizeUsd: pool.reserveUsd,
-      collateralUsd: pool.volume24hUsd,
-      debtUsd: 0,
-      leverage: pool.turnover24h,
-      entryPriceUsd: pool.priceUsd,
-      markPriceUsd: pool.priceUsd,
-      liquidationPriceUsd: 0,
-      pnlUsd: 0,
-      pnlPct: pool.priceChange24hPct,
-      healthFactor: pool.turnover24h,
-      distanceToLiqPct: Number(absCh.toFixed(2)),
-      sigmaToLiq: Number((absCh / Math.max(1.2, cgRisk.realizedVol24hPct)).toFixed(2)),
-      progressScore,
-      riskLevel,
-      rescueUrl: pool.url,
-      rescueLabel: `Open on ${pool.dexLabel}`,
-      coingeckoRisk: cgRisk,
-      updatedAt: nowIso,
-    });
-  }
-
-  // 5. REAL LIVE NFT Collection Floors (Magic Eden Mad Lads + OpenSea Pudgy Penguins via CoinGecko /nfts/{id})
-  const nftFeeds = [
-    { nft: madLadsRes.nft, protocol: "nft-sol" as const, label: "Magic Eden" },
-    { nft: pudgyRes.nft, protocol: "nft-opensea" as const, label: "OpenSea" },
-  ];
-
-  for (const item of nftFeeds) {
-    if (!item.nft) continue;
-    const n = item.nft;
-    const absCh = Math.abs(n.change24hPct);
-    const riskLevel: RiskLevel =
-      n.change24hPct <= -10 ? "CRITICAL" : n.change24hPct <= -5 ? "WARNING" : "WATCH";
-    const progressScore = Math.round(clamp(70 + n.change24hPct * 2, 15, 95));
-
-    positions.push({
-      id: `nft-${n.id}`,
-      protocol: item.protocol,
-      protocolLabel: item.label,
-      marketLabel: `${n.name} · ${n.floorNative.toFixed(2)} ${n.nativeSymbol}`,
+      id: `nft-${nft.collection}`,
+      protocol: "nft-sol",
+      protocolLabel: "Magic Eden",
+      marketLabel: `${nft.collectionName}${nft.count > 1 ? ` ×${nft.count}` : ""} · ${nft.floorSol.toFixed(2)} SOL`,
       side: "nft",
       isLiveOnchain: true,
-      collateralSymbol: n.nativeSymbol,
+      collateralSymbol: "SOL",
       collateralMint: SOL_MINT,
-      marketSymbol: n.symbol,
-      marketMint: n.id,
-      sizeUsd: n.floorUsd,
-      collateralUsd: n.floorUsd,
+      marketSymbol: nft.collectionName.length > 22 ? `${nft.collectionName.slice(0, 20)}…` : nft.collectionName,
+      marketMint: nft.collection,
+      sizeUsd: Number(totalUsd.toFixed(2)),
+      collateralUsd: Number(floorUsd.toFixed(2)),
       debtUsd: 0,
-      leverage: 1,
-      entryPriceUsd: n.floorNative,
-      markPriceUsd: n.floorNative,
+      leverage: nft.count,
+      entryPriceUsd: nft.floorSol,
+      markPriceUsd: nft.floorSol,
       liquidationPriceUsd: 0,
       pnlUsd: 0,
-      pnlPct: n.change24hPct,
+      pnlPct: 0,
       healthFactor: 1,
-      distanceToLiqPct: Number(absCh.toFixed(2)),
+      distanceToLiqPct: 0,
       sigmaToLiq: 1,
-      progressScore,
-      riskLevel,
-      rescueUrl: n.marketplaceUrl,
-      rescueLabel: `Open on ${item.label}`,
+      progressScore: Math.round(clamp(55 + Math.min(35, nft.floorSol * 6), 25, 92)),
+      riskLevel: "WATCH",
+      rescueUrl: `https://magiceden.io/marketplace/${nft.collection}`,
+      rescueLabel: "Open on Magic Eden",
       coingeckoRisk: {
-        mint: n.id,
-        symbol: n.symbol,
-        priceUsd: n.floorUsd,
-        priceChange24hPct: n.change24hPct,
-        realizedVol24hPct: absCh,
+        mint: nft.collection,
+        symbol: nft.collectionName,
+        priceUsd: Number(floorUsd.toFixed(2)),
+        priceChange24hPct: 0,
+        realizedVol24hPct: 0,
         anomalousTradesCount: 0,
         largestSellTvlPct: 0,
         poolAddress: null,
         poolReserveUsd: 0,
         whaleWarning:
-          n.listedCount !== null
-            ? `${n.listedCount} listed · 24h ${n.change24hPct >= 0 ? "+" : ""}${n.change24hPct.toFixed(1)}%`
-            : `24h ${n.change24hPct >= 0 ? "+" : ""}${n.change24hPct.toFixed(1)}%`,
+          nft.listedCount !== null
+            ? `${nft.count} held · ${nft.listedCount} listed`
+            : `${nft.count} held in wallet`,
         sparkline: [],
       },
       updatedAt: nowIso,
     });
   }
 
-  // Sort real wallet liquidation positions first (by closeness to liquidation), then live market monitors
+  // 5. REAL LIVE Solana Wallet Spot Holdings (SOL + SPL tokens priced via CoinGecko Onchain API)
+  const rawHoldings: Array<{
+    mint: string;
+    symbol: string;
+    name: string;
+    amount: number;
+    priceUsd: number;
+    valueUsd: number;
+    change24hPct: number;
+  }> = [];
+
+  if (balances.solBalance > 0.001) {
+    const info = batchRes.tokens.get(SOL_MINT);
+    const price = info?.priceUsd || 0;
+    const val = balances.solBalance * price;
+    if (val >= 1) {
+      rawHoldings.push({
+        mint: SOL_MINT,
+        symbol: "SOL",
+        name: "Solana",
+        amount: balances.solBalance,
+        priceUsd: price,
+        valueUsd: val,
+        change24hPct: info?.change24hPct || 0,
+      });
+    }
+  }
+
+  for (const b of balances.splBalances) {
+    const info = batchRes.tokens.get(b.mint);
+    if (!info || info.priceUsd <= 0) continue;
+    const val = b.uiAmount * info.priceUsd;
+    if (val < 2) continue; // skip dust
+    rawHoldings.push({
+      mint: b.mint,
+      symbol: info.symbol,
+      name: info.name,
+      amount: b.uiAmount,
+      priceUsd: info.priceUsd,
+      valueUsd: val,
+      change24hPct: info.change24hPct,
+    });
+  }
+
+  rawHoldings.sort((a, b) => b.valueUsd - a.valueUsd);
+  const topHoldings = rawHoldings.slice(0, 6);
+
+  // Enrich top 3 holdings with full CoinGecko hourly OHLCV sparklines & realized vol
+  const sparkMap = new Map<string, Awaited<ReturnType<typeof fetchTokenRiskFromCoinGecko>>>();
+  await Promise.all(
+    topHoldings.slice(0, 3).map(async (h) => {
+      try {
+        const res = await fetchTokenRiskFromCoinGecko(h.mint, h.symbol);
+        res.endpoints.forEach((e) => endpointsUsed.add(e));
+        sparkMap.set(h.mint, res);
+      } catch {
+        // ignore
+      }
+    })
+  );
+
+  for (const h of topHoldings) {
+    const enriched = sparkMap.get(h.mint)?.risk;
+    const ch24 = enriched?.priceChange24hPct ?? h.change24hPct;
+    const absCh = Math.abs(ch24);
+    const riskLevel: RiskLevel =
+      absCh >= 12 ? "CRITICAL" : absCh >= 6 ? "WARNING" : absCh >= 2.5 ? "WATCH" : "SAFE";
+    const progressScore = Math.round(clamp(75 + ch24 * 2, 12, 96));
+
+    const amountFmt =
+      h.amount >= 1_000_000
+        ? `${(h.amount / 1_000_000).toFixed(1)}M`
+        : h.amount >= 1_000
+          ? `${(h.amount / 1_000).toFixed(1)}K`
+          : h.amount >= 1
+            ? h.amount.toFixed(2)
+            : h.amount.toFixed(4);
+
+    positions.push({
+      id: `spot-${h.mint}`,
+      protocol: "solana-wallet",
+      protocolLabel: "Solana Wallet",
+      marketLabel: `${amountFmt} ${h.symbol} · ${ch24 >= 0 ? "+" : ""}${ch24.toFixed(1)}% 24h`,
+      side: "spot",
+      isLiveOnchain: true,
+      collateralSymbol: h.symbol,
+      collateralMint: h.mint,
+      marketSymbol: h.symbol,
+      marketMint: h.mint,
+      sizeUsd: Number(h.valueUsd.toFixed(2)),
+      collateralUsd: Number(h.amount.toFixed(6)),
+      debtUsd: 0,
+      leverage: 1,
+      entryPriceUsd: h.priceUsd,
+      markPriceUsd: h.priceUsd > 0 ? h.priceUsd : enriched?.priceUsd || 0,
+      liquidationPriceUsd: 0,
+      pnlUsd: 0,
+      pnlPct: Number(ch24.toFixed(2)),
+      healthFactor: 1,
+      distanceToLiqPct: Number(absCh.toFixed(2)),
+      sigmaToLiq: Number(
+        (absCh / Math.max(1.2, enriched?.realizedVol24hPct || 4)).toFixed(2)
+      ),
+      progressScore,
+      riskLevel,
+      rescueUrl: `https://jup.ag/swap/${h.mint}-USDC`,
+      rescueLabel: `Swap ${h.symbol} on Jupiter`,
+      coingeckoRisk: enriched || {
+        mint: h.mint,
+        symbol: h.symbol,
+        priceUsd: h.priceUsd,
+        priceChange24hPct: ch24,
+        realizedVol24hPct: absCh,
+        anomalousTradesCount: 0,
+        largestSellTvlPct: 0,
+        poolAddress: null,
+        poolReserveUsd: 0,
+        whaleWarning: null,
+        sparkline: [],
+      },
+      updatedAt: nowIso,
+    });
+  }
+
+  // Sort: real leveraged/lending liquidation risk first, then wallet NFTs, then spot tokens by USD size
+  const priority = (side: string) => {
+    if (side === "long" || side === "short") return 0;
+    if (side === "lending") return 1;
+    if (side === "nft") return 2;
+    return 3;
+  };
   positions.sort((a, b) => {
-    const aIsWallet = a.side === "long" || a.side === "short" || a.side === "lending";
-    const bIsWallet = b.side === "long" || b.side === "short" || b.side === "lending";
-    if (aIsWallet !== bIsWallet) return aIsWallet ? -1 : 1;
-    return a.distanceToLiqPct - b.distanceToLiqPct;
+    const pa = priority(a.side);
+    const pb = priority(b.side);
+    if (pa !== pb) return pa - pb;
+    if (pa <= 1) return a.distanceToLiqPct - b.distanceToLiqPct;
+    return b.sizeUsd - a.sizeUsd;
   });
 
-  const mostAtRisk =
-    positions.find(
-      (p) => p.side === "long" || p.side === "short" || p.side === "lending"
-    ) ??
-    positions[0] ??
-    null;
+  // Compute live notification summary strictly over enabled positions (if user toggled specific apps/positions)
+  const watched = filterEnabledPositions(
+    positions,
+    options.enabledApps,
+    options.enabledPositionIds
+  );
+  const mostAtRisk = watched[0] ?? null;
 
   const overallProgress = mostAtRisk ? mostAtRisk.progressScore : 100;
   const overallRisk: RiskLevel = mostAtRisk ? mostAtRisk.riskLevel : "SAFE";
 
   const notificationTitle = mostAtRisk
     ? mostAtRisk.side === "nft"
-      ? `${mostAtRisk.marketLabel}`
-      : mostAtRisk.side === "lp"
-        ? `${mostAtRisk.protocolLabel} · ${mostAtRisk.marketLabel}`
+      ? `${mostAtRisk.marketSymbol} · ${mostAtRisk.markPriceUsd.toFixed(2)} SOL`
+      : mostAtRisk.side === "spot"
+        ? `${mostAtRisk.marketSymbol} · ${mostAtRisk.pnlPct >= 0 ? "+" : ""}${mostAtRisk.pnlPct.toFixed(1)}%`
         : `${mostAtRisk.marketSymbol} · ${mostAtRisk.distanceToLiqPct.toFixed(1)}% to liq`
-    : "PushPal · All Positions Safe";
+    : "PushPal · Watching";
 
   const notificationBody = mostAtRisk
-    ? mostAtRisk.side === "nft" || mostAtRisk.side === "lp"
-      ? `24h ${mostAtRisk.pnlPct >= 0 ? "+" : ""}${mostAtRisk.pnlPct.toFixed(1)}% · Live CoinGecko Feed`
-      : `Mark $${mostAtRisk.markPriceUsd >= 1 ? mostAtRisk.markPriceUsd.toFixed(2) : mostAtRisk.markPriceUsd.toFixed(4)} → Liq $${mostAtRisk.liquidationPriceUsd >= 1 ? mostAtRisk.liquidationPriceUsd.toFixed(2) : mostAtRisk.liquidationPriceUsd.toFixed(4)} · ${mostAtRisk.sigmaToLiq.toFixed(1)}σ`
-    : "No leveraged risk detected on watched wallet.";
+    ? mostAtRisk.side === "nft"
+      ? `Magic Eden floor · $${mostAtRisk.collateralUsd.toFixed(0)}`
+      : mostAtRisk.side === "spot"
+        ? `Price $${mostAtRisk.markPriceUsd >= 1 ? mostAtRisk.markPriceUsd.toFixed(2) : mostAtRisk.markPriceUsd.toFixed(4)} · Value $${mostAtRisk.sizeUsd.toFixed(0)}`
+        : `Mark $${mostAtRisk.markPriceUsd >= 1 ? mostAtRisk.markPriceUsd.toFixed(2) : mostAtRisk.markPriceUsd.toFixed(4)} → Liq $${mostAtRisk.liquidationPriceUsd >= 1 ? mostAtRisk.liquidationPriceUsd.toFixed(2) : mostAtRisk.liquidationPriceUsd.toFixed(4)}`
+    : "No alerts active for selected positions.";
 
   return {
     wallet,

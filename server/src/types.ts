@@ -6,8 +6,9 @@ export type ProtocolKind =
   | "raydium-lp"
   | "orca-lp"
   | "nft-sol"
-  | "nft-opensea";
-export type PositionSide = "long" | "short" | "lending" | "lp" | "nft";
+  | "nft-opensea"
+  | "solana-wallet";
+export type PositionSide = "long" | "short" | "lending" | "lp" | "nft" | "spot";
 export type RiskLevel = "SAFE" | "WATCH" | "WARNING" | "CRITICAL";
 
 export interface CoinGeckoTokenRisk {

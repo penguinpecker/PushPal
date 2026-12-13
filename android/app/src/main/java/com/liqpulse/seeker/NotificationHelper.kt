@@ -60,24 +60,22 @@ object NotificationHelper {
         context: Context,
         snapshot: WalletSnapshot?
     ): Notification {
-        val top = snapshot?.positions?.firstOrNull()
+        val top = snapshot?.mostAtRisk
         val progress = snapshot?.overallProgress ?: 50
         val riskLevel = snapshot?.overallRisk ?: "WATCH"
 
-        val title = if (top != null) {
-            when (top.protocol) {
-                "nft-floor" -> "${top.marketLabel} · Floor Watch"
-                "raydium-lp" -> "Raydium LP · ${"%.1f".format(top.distanceToLiqPct)}% in range"
-                else -> "${top.marketSymbol} · ${"%.1f".format(top.distanceToLiqPct)}% to liq"
-            }
-        } else {
-            "PushPal · Watching"
+        val title = when {
+            top == null -> "PushPal · Watching"
+            top.side == "nft" -> "${top.marketSymbol} · ${"%.2f".format(top.markPriceUsd)} ${top.collateralSymbol}"
+            top.side == "spot" -> "${top.marketSymbol} · ${if (top.pnlPct >= 0) "+" else ""}${"%.1f".format(top.pnlPct)}%"
+            else -> "${top.marketSymbol} · ${"%.1f".format(top.distanceToLiqPct)}% to liq"
         }
 
-        val body = if (top != null) {
-            "${formatCompactPrice(top.markPriceUsd)} → ${formatCompactPrice(top.liquidationPriceUsd)}"
-        } else {
-            "Live Solana position bar"
+        val body = when {
+            top == null -> "Live Solana wallet monitor"
+            top.side == "nft" -> "Magic Eden floor · ${formatCompactPrice(top.collateralUsd)}"
+            top.side == "spot" -> "${formatCompactPrice(top.markPriceUsd)} · Value ${formatCompactPrice(top.sizeUsd)}"
+            else -> "${formatCompactPrice(top.markPriceUsd)} → ${formatCompactPrice(top.liquidationPriceUsd)}"
         }
 
         val openAppIntent = PendingIntent.getActivity(
@@ -111,13 +109,14 @@ object NotificationHelper {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
 
         if (top != null && top.rescueUrl.isNotBlank()) {
+            val actionLabel = if (top.side == "long" || top.side == "short" || top.side == "lending") "Rescue" else "Open"
             val rescuePending = PendingIntent.getActivity(
                 context,
                 2,
                 Intent(Intent.ACTION_VIEW, Uri.parse(top.rescueUrl)),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            builder.addAction(0, "Rescue", rescuePending)
+            builder.addAction(0, actionLabel, rescuePending)
         }
 
         builder.addAction(0, "Pause", stopIntent)
@@ -144,15 +143,10 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val cleanTitle = alert.title
-            .replace("LIQUIDATION ALERT · ", "Alert · ")
-            .replace("LIQUIDATION IMMINENT · ", "Close to Liq · ")
-            .replace("Margin Warning · ", "Heads Up · ")
-
         val notif = NotificationCompat.Builder(context, CHANNEL_CRITICAL)
             .setSmallIcon(R.drawable.ic_pulse_status)
-            .setContentTitle(cleanTitle)
-            .setContentText("${"%.1f".format(alert.distanceToLiqPct)}% to liquidation")
+            .setContentTitle(alert.title)
+            .setContentText(alert.body)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setColor(riskColorInt(alert.severity))
@@ -160,7 +154,7 @@ object NotificationHelper {
             .setProgress(100, alert.progressScore.coerceIn(0, 100), false)
             .setGroup("pushpal_alerts_group")
             .setContentIntent(openAppIntent)
-            .addAction(0, "Rescue", rescuePending)
+            .addAction(0, "Open", rescuePending)
             .build()
 
         criticalNotifSeq += 1
