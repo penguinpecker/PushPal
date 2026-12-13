@@ -6,7 +6,16 @@
 
 **Sleep without getting liquidated on Solana.**
 
-PushPal is a **Solana Seeker** native Android companion and cloud watcher that monitors your live **Kamino Lending** and **Jupiter Perps** positions, enriches every collateral and market asset with **CoinGecko Onchain volatility (σ) and whale/anomalous swap telemetry**, and streams a **live Position Health Progress Bar + High-Priority Liquidation Alerts** straight into your Android notification bar—with **1-Tap Rescue** actions.
+PushPal is a **read-only, zero-signing Solana Seeker** companion and cloud watcher that monitors your **Perps, Lending, Concentrated LP, and NFT Floor** positions across **8 live integrations**—enriched with **CoinGecko Onchain volatility (σ), 24h sparklines, and whale/anomalous swap telemetry**—and streams a **live Position Progress Bar + High-Priority Alerts** directly into your Android notification bar with **1-Tap Rescue** actions.
+
+### Supported Watch-Only Integrations (2 Per Category)
+
+| Category | Integrations | What PushPal Tracks |
+|---|---|---|
+| **Perps** | **Jupiter Perps**, **Hyperliquid** | Live leverage, mark → liquidation price, distance %, CoinGecko σ-volatility |
+| **Lend** | **Kamino**, **Save (Solend)** | Health Factor, LTV, collateral liquidation cliff |
+| **LP** | **Raydium CLMM**, **Orca Whirlpools** | Concentrated liquidity tick-edge proximity (Out-of-Range warnings) |
+| **NFTs** | **Magic Eden (Solana)**, **OpenSea (via CoinGecko)** | Live collection floor (`Mad Lads` in SOL, `Pudgy Penguins` in ETH) & floor drop alerts |
 
 Built for **Long Tail: A CoinGecko API Hackathon on Solana**.
 

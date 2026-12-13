@@ -247,3 +247,146 @@ export async function fetchTokenRiskFromCoinGecko(
   cache.set(cacheKey, { value: result, expiresAt: Date.now() + 25_000 });
   return result;
 }
+
+export interface NftFloorTelemetry {
+  id: string;
+  name: string;
+  symbol: string;
+  floorNative: number;
+  nativeSymbol: string;
+  floorUsd: number;
+  change24hPct: number;
+  listedCount: number | null;
+  marketplaceUrl: string;
+}
+
+/**
+ * Fetches live Solana NFT floor price via CoinGecko /nfts/{id} + Magic Eden stats.
+ */
+export async function fetchNftFloor(
+  coingeckoNftId = "mad-lads",
+  magicEdenSymbol = "mad_lads",
+  fallbackMarketplaceUrl?: string
+): Promise<{ nft: NftFloorTelemetry | null; endpoints: string[] }> {
+  const endpoints: string[] = [];
+  const cacheKey = `nft:${coingeckoNftId}:${magicEdenSymbol}`;
+  const hit = cache.get(cacheKey);
+  if (hit && hit.expiresAt > Date.now()) {
+    return hit.value as { nft: NftFloorTelemetry | null; endpoints: string[] };
+  }
+
+  let name = coingeckoNftId === "pudgy-penguins" ? "Pudgy Penguins" : "Mad Lads";
+  let symbol = coingeckoNftId === "pudgy-penguins" ? "PPG" : "MLADS";
+  let floorNative = 0;
+  let nativeSymbol = coingeckoNftId === "pudgy-penguins" ? "ETH" : "SOL";
+  let floorUsd = 0;
+  let change24hPct = 0;
+  let listedCount: number | null = null;
+
+  try {
+    const cgPath = `/nfts/${encodeURIComponent(coingeckoNftId)}`;
+    endpoints.push(cgPath);
+    const cg = await cgFetch<Record<string, unknown>>(cgPath, 60_000);
+    if (typeof cg.name === "string") name = cg.name;
+    if (typeof cg.symbol === "string") symbol = cg.symbol;
+    const fp = (cg.floor_price as Record<string, unknown>) || {};
+    floorNative = toNum(fp.native_currency, 0);
+    floorUsd = toNum(fp.usd, 0);
+    const ch = (cg.floor_price_24h_percentage_change as Record<string, unknown>) || {};
+    change24hPct = toNum(ch.native_currency, toNum(ch.usd, 0));
+    if (typeof cg.native_currency_symbol === "string") {
+      nativeSymbol = cg.native_currency_symbol;
+    }
+  } catch {
+    // fallback to Magic Eden below
+  }
+
+  if (magicEdenSymbol) {
+    try {
+      const meRes = await fetch(
+        `https://api-mainnet.magiceden.dev/v2/collections/${encodeURIComponent(magicEdenSymbol)}/stats`,
+        { headers: { accept: "application/json", "user-agent": "PushPal/1.0" } }
+      );
+      if (meRes.ok) {
+        const me = (await meRes.json()) as Record<string, unknown>;
+        const lamports = toNum(me.floorPrice, 0);
+        if (lamports > 0) floorNative = lamports / 1e9;
+        const listed = toNum(me.listedCount, -1);
+        if (listed >= 0) listedCount = listed;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const nft: NftFloorTelemetry | null =
+    floorNative > 0 || floorUsd > 0
+      ? {
+          id: coingeckoNftId,
+          name,
+          symbol,
+          floorNative: Number(floorNative.toFixed(2)),
+          nativeSymbol,
+          floorUsd: Number(floorUsd.toFixed(2)),
+          change24hPct: Number(change24hPct.toFixed(2)),
+          listedCount,
+          marketplaceUrl:
+            fallbackMarketplaceUrl ||
+            `https://magiceden.io/marketplace/${magicEdenSymbol}`,
+        }
+      : null;
+
+  const out = { nft, endpoints };
+  cache.set(cacheKey, { value: out, expiresAt: Date.now() + 60_000 });
+  return out;
+}
+
+/**
+ * Fetches live Hyperliquid mid prices (and optional real clearinghouseState for 0x wallets).
+ */
+export async function fetchHyperliquidData(wallet: string): Promise<{
+  ethMid: number;
+  solMid: number;
+  userPositions: Array<Record<string, unknown>>;
+}> {
+  let ethMid = 0;
+  let solMid = 0;
+  const userPositions: Array<Record<string, unknown>> = [];
+
+  try {
+    const midsRes = await fetch("https://api.hyperliquid.xyz/info", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ type: "allMids" }),
+    });
+    if (midsRes.ok) {
+      const mids = (await midsRes.json()) as Record<string, string>;
+      ethMid = toNum(mids.ETH, 0);
+      solMid = toNum(mids.SOL, 0);
+    }
+  } catch {
+    // fallback handled by CoinGecko
+  }
+
+  if (wallet.startsWith("0x") && wallet.length === 42) {
+    try {
+      const stRes = await fetch("https://api.hyperliquid.xyz/info", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "clearinghouseState", user: wallet }),
+      });
+      if (stRes.ok) {
+        const st = (await stRes.json()) as {
+          assetPositions?: Array<{ position?: Record<string, unknown> }>;
+        };
+        for (const item of st.assetPositions || []) {
+          if (item.position) userPositions.push(item.position);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return { ethMid, solMid, userPositions };
+}

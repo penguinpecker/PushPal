@@ -31,12 +31,12 @@ object NotificationHelper {
 
         val criticalChannel = NotificationChannel(
             CHANNEL_CRITICAL,
-            "Liquidation Alerts",
+            "PushPal Alerts",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
             enableVibration(true)
-            vibrationPattern = longArrayOf(0, 260, 120, 340)
-            lightColor = Color.parseColor("#FB7185")
+            vibrationPattern = longArrayOf(0, 220, 110, 260)
+            lightColor = Color.parseColor("#2474FF")
         }
 
         nm.createNotificationChannel(liveBarChannel)
@@ -44,13 +44,13 @@ object NotificationHelper {
     }
 
     private fun riskColorInt(risk: String): Int = when (risk) {
-        "CRITICAL" -> Color.parseColor("#FB7185")
-        "WARNING" -> Color.parseColor("#FBBF24")
-        "WATCH" -> Color.parseColor("#A1A1AA")
-        else -> Color.parseColor("#34D399")
+        "CRITICAL" -> Color.parseColor("#FF5349")
+        "WARNING" -> Color.parseColor("#F59E0B")
+        "WATCH" -> Color.parseColor("#2474FF")
+        else -> Color.parseColor("#22C55E")
     }
 
-    fun formatCompactPrice(v: Double): String = when {
+    private fun formatCompactPrice(v: Double): String = when {
         v >= 1000 -> "$${"%,.0f".format(v)}"
         v >= 1 -> "$${"%.2f".format(v)}"
         else -> "$${"%.4f".format(v)}"
@@ -65,15 +65,19 @@ object NotificationHelper {
         val riskLevel = snapshot?.overallRisk ?: "WATCH"
 
         val title = if (top != null) {
-            "${top.marketSymbol} · ${"%.1f".format(top.distanceToLiqPct)}% to liq"
+            when (top.protocol) {
+                "nft-floor" -> "${top.marketLabel} · Floor Watch"
+                "raydium-lp" -> "Raydium LP · ${"%.1f".format(top.distanceToLiqPct)}% in range"
+                else -> "${top.marketSymbol} · ${"%.1f".format(top.distanceToLiqPct)}% to liq"
+            }
         } else {
             "PushPal · Watching"
         }
 
         val body = if (top != null) {
-            "${formatCompactPrice(top.markPriceUsd)} → ${formatCompactPrice(top.liquidationPriceUsd)} · ${"%.1f".format(top.sigmaToLiq)}σ"
+            "${formatCompactPrice(top.markPriceUsd)} → ${formatCompactPrice(top.liquidationPriceUsd)}"
         } else {
-            "Connecting to Solana positions"
+            "Live Solana position bar"
         }
 
         val openAppIntent = PendingIntent.getActivity(
@@ -142,8 +146,8 @@ object NotificationHelper {
 
         val cleanTitle = alert.title
             .replace("LIQUIDATION ALERT · ", "Alert · ")
-            .replace("LIQUIDATION IMMINENT · ", "Liq Near · ")
-            .replace("Margin Warning · ", "Warning · ")
+            .replace("LIQUIDATION IMMINENT · ", "Close to Liq · ")
+            .replace("Margin Warning · ", "Heads Up · ")
 
         val notif = NotificationCompat.Builder(context, CHANNEL_CRITICAL)
             .setSmallIcon(R.drawable.ic_pulse_status)

@@ -1,5 +1,13 @@
-export type ProtocolKind = "kamino" | "jupiter-perps";
-export type PositionSide = "long" | "short" | "lending";
+export type ProtocolKind =
+  | "kamino"
+  | "save"
+  | "jupiter-perps"
+  | "hyperliquid"
+  | "raydium-lp"
+  | "orca-lp"
+  | "nft-sol"
+  | "nft-opensea";
+export type PositionSide = "long" | "short" | "lending" | "lp" | "nft";
 export type RiskLevel = "SAFE" | "WATCH" | "WARNING" | "CRITICAL";
 
 export interface CoinGeckoTokenRisk {

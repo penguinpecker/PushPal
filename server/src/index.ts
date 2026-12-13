@@ -260,7 +260,7 @@ app.get("/api/alerts/recent", (_req, res) => {
   res.json({ alerts: recentAlerts });
 });
 
-// Clean OLED PushPal Web Console
+// Clean Playful Light PushPal Web Console (Family Wallet × Rainbow aesthetic)
 app.get("/", (_req, res) => {
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   res.send(`<!doctype html>
@@ -270,102 +270,90 @@ app.get("/", (_req, res) => {
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>PushPal</title>
   <style>
-    :root { color-scheme: dark; }
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif; background: #000; color: #FAFAFA; }
-    .wrap { max-width: 680px; margin: 0 auto; padding: 32px 20px 80px; }
-    .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 36px; }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 19px; letter-spacing: -0.02em; }
-    .dot { width: 7px; height: 7px; border-radius: 99px; background: #34D399; display: inline-block; }
-    .pill { font-family: ui-monospace, monospace; font-size: 12px; padding: 6px 12px; border-radius: 999px; background: #111114; color: #A1A1AA; display: inline-flex; align-items: center; gap: 7px; }
-    .hero { margin-bottom: 28px; }
-    .hero-num { font-size: 56px; font-weight: 700; letter-spacing: -0.04em; line-height: 1; font-variant-numeric: tabular-nums; }
-    .hero-sub { color: #71717A; font-size: 14px; font-family: ui-monospace, monospace; margin-top: 8px; }
-    .bar-bg { height: 6px; background: #232329; border-radius: 999px; overflow: hidden; margin-top: 14px; }
+    body { margin: 0; font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, system-ui, sans-serif; background: #F4F6FA; color: #181A20; }
+    .wrap { max-width: 560px; margin: 0 auto; padding: 28px 20px 80px; }
+    .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 22px; }
+    .brand { display: flex; align-items: center; gap: 12px; font-weight: 800; font-size: 24px; letter-spacing: -0.03em; }
+    .bell-badge { width: 42px; height: 42px; border-radius: 13px; background: linear-gradient(135deg,#3E8BFF,#2474FF); display:flex; align-items:center; justify-content:center; box-shadow: 0 8px 20px rgba(36,116,255,.28); }
+    .live-pill { font-size: 13px; font-weight: 600; padding: 7px 14px; border-radius: 999px; background: #DCFCE7; color: #16A34A; display: inline-flex; align-items: center; gap: 6px; }
+    .dot { width: 7px; height: 7px; border-radius: 99px; background: #16A34A; }
+    .controls { display: flex; gap: 8px; margin-bottom: 18px; }
+    input[type=text] { flex: 1; background: #FFFFFF; border: 0; color: #181A20; border-radius: 999px; padding: 13px 18px; font-family: ui-monospace, monospace; font-size: 13px; outline: none; box-shadow: 0 4px 16px rgba(24,26,32,.05); }
+    button { background: #2474FF; color: #fff; border: 0; border-radius: 999px; padding: 12px 20px; font-weight: 700; font-size: 14px; cursor: pointer; box-shadow: 0 8px 20px rgba(36,116,255,.26); }
+    button.sec { background: #FFFFFF; color: #181A20; box-shadow: 0 4px 14px rgba(24,26,32,.07); }
+    .list { display: flex; flex-direction: column; gap: 14px; }
+    .card { background: #FFFFFF; border-radius: 24px; padding: 18px 20px; display: flex; align-items: center; gap: 16px; box-shadow: 0 8px 24px rgba(24,26,32,.05); }
+    .ico { width: 48px; height: 48px; border-radius: 99px; color: #fff; font-weight: 800; font-size: 19px; display:flex; align-items:center; justify-content:center; flex-shrink: 0; }
+    .mid { flex: 1; min-width: 0; }
+    .name { font-weight: 700; font-size: 17px; letter-spacing: -0.02em; margin-bottom: 9px; }
+    .bar-row { display: flex; align-items: center; gap: 14px; }
+    .bar-bg { flex: 1; height: 10px; background: #F0F2F7; border-radius: 999px; overflow: hidden; }
     .bar-fill { height: 100%; border-radius: 999px; transition: width .25s ease; }
-    .controls { display: flex; gap: 10px; margin: 24px 0; }
-    input[type=text] { flex: 1; background: #111114; border: 0; color: #FAFAFA; border-radius: 999px; padding: 12px 18px; font-family: ui-monospace, monospace; font-size: 13px; outline: none; }
-    button { background: #FAFAFA; color: #09090B; border: 0; border-radius: 999px; padding: 12px 20px; font-weight: 600; font-size: 13.5px; cursor: pointer; }
-    button.sec { background: #1A1A1F; color: #FAFAFA; }
-    .list { display: flex; flex-direction: column; gap: 12px; }
-    .card { background: #111114; border-radius: 20px; padding: 18px 20px; }
-    .card-top { display: flex; justify-content: space-between; align-items: center; }
-    .card-title { font-weight: 600; font-size: 16px; letter-spacing: -0.02em; }
-    .card-meta { color: #71717A; font-size: 13px; margin-left: 8px; font-weight: 400; }
-    .card-pct { font-family: ui-monospace, monospace; font-weight: 600; font-size: 16px; font-variant-numeric: tabular-nums; }
-    .card-foot { display: flex; justify-content: space-between; margin-top: 12px; font-family: ui-monospace, monospace; font-size: 12px; color: #71717A; }
-    .card-foot a { color: #FAFAFA; text-decoration: none; font-weight: 500; }
-    .toast { font-family: ui-monospace, monospace; font-size: 12px; color: #34D399; margin-top: 10px; min-height: 16px; }
+    .val { font-weight: 700; font-size: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .toast { font-size: 13px; font-weight: 600; color: #2474FF; min-height: 18px; margin-bottom: 10px; }
   </style>
 </head>
 <body>
   <div class="wrap">
     <div class="top">
       <div class="brand">
-        <svg width="24" height="24" viewBox="0 0 48 48" fill="none"><path d="M14 24A10 10 0 0 1 24 14" stroke="#FAFAFA" stroke-opacity=".35" stroke-width="3.2" stroke-linecap="round"/><path d="M19 24A5 5 0 0 1 24 19" stroke="#FAFAFA" stroke-opacity=".75" stroke-width="3.2" stroke-linecap="round"/><circle cx="24" cy="24" r="4.5" fill="#FAFAFA"/><circle cx="33" cy="15" r="3" fill="#34D399"/></svg>
+        <div class="bell-badge">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M12 4C8.8 4 6.5 6.4 6.5 10V14L5 16.2C4.7 16.7 5 17.4 5.6 17.4H18.4C19 17.4 19.3 16.7 19 16.2L17.5 14V10C17.5 6.4 15.2 4 12 4Z" fill="#fff"/><circle cx="10.2" cy="11.2" r="1.1" fill="#181A20"/><circle cx="13.8" cy="11.2" r="1.1" fill="#181A20"/><circle cx="17.5" cy="6.5" r="2.6" fill="#FF5A5F"/></svg>
+        </div>
         PushPal
       </div>
-      <span class="pill"><span class="dot"></span><span id="status">Live</span></span>
-    </div>
-
-    <div class="hero">
-      <div style="display:flex;align-items:baseline;gap:10px;">
-        <span class="hero-num" id="heroPct">--%</span>
-        <span style="color:#71717A;font-size:15px;">to liq</span>
-      </div>
-      <div class="hero-sub" id="heroSub">Connecting…</div>
-      <div class="bar-bg"><div class="bar-fill" id="heroBar" style="width:0%"></div></div>
-      <div class="toast" id="toast"></div>
+      <span class="live-pill"><span class="dot"></span><span id="status">Live</span></span>
     </div>
 
     <div class="controls">
-      <input type="text" id="wallet" value="${DEFAULT_LIVE_WALLET}" placeholder="Solana wallet" />
+      <input type="text" id="wallet" value="${DEFAULT_LIVE_WALLET}" placeholder="Solana wallet (read-only)" />
       <button onclick="connect()">Watch</button>
-      <button class="sec" onclick="sendTestAlert()">Test Push</button>
+      <button class="sec" onclick="sendTestAlert()">Ping</button>
     </div>
 
+    <div class="toast" id="toast"></div>
     <div class="list" id="positions"></div>
   </div>
   <script>
     let es = null;
-    const rc = (r) => r === "CRITICAL" ? "#FB7185" : r === "WARNING" ? "#FBBF24" : "#34D399";
-    const fmt = (v) => v >= 1000 ? "$" + Math.round(v).toLocaleString() : v >= 1 ? "$" + v.toFixed(2) : "$" + v.toFixed(4);
+    function styleFor(p) {
+      if (p.protocol === "kamino") return { name: "Kamino", sym: "K", grad: "linear-gradient(90deg,#4F46E5,#6366F1)" };
+      if (p.protocol === "save") return { name: "Save", sym: "S", grad: "linear-gradient(90deg,#16A34A,#4ADE80)" };
+      if (p.protocol === "hyperliquid") return { name: "Hyperliquid", sym: "H", grad: "linear-gradient(90deg,#0F766E,#2DD4BF)" };
+      if (p.protocol === "raydium-lp") return { name: "Raydium", sym: "R", grad: "linear-gradient(90deg,#0EA5E9,#6366F1)" };
+      if (p.protocol === "orca-lp") return { name: "Orca", sym: "O", grad: "linear-gradient(90deg,#0284C7,#38BDF8)" };
+      if (p.protocol === "nft-sol") return { name: p.marketLabel.split("·")[0].trim(), sym: "M", grad: "linear-gradient(90deg,#FF5349,#FF7A59)" };
+      if (p.protocol === "nft-opensea") return { name: p.marketLabel.split("·")[0].trim(), sym: "OS", grad: "linear-gradient(90deg,#2081E2,#60A5FA)" };
+      if (p.marketSymbol === "BTC") return { name: "Bitcoin", sym: "₿", grad: "linear-gradient(90deg,#F7931A,#FFB347)" };
+      if (p.marketSymbol === "JUP") return { name: "Jupiter", sym: "J", grad: "linear-gradient(90deg,#2CC896,#5AE8B5)" };
+      return { name: p.marketSymbol, sym: p.marketSymbol.slice(0,2), grad: "linear-gradient(90deg,#2474FF,#3E8BFF)" };
+    }
     function connect() {
       if (es) es.close();
       const w = document.getElementById("wallet").value.trim();
       es = new EventSource("/api/stream?wallet=" + encodeURIComponent(w) + "&demo=true&threshold=10");
       es.addEventListener("snapshot", (ev) => {
         const s = JSON.parse(ev.data);
-        const top = s.positions[0];
         document.getElementById("status").textContent = "Live";
-        if (top) {
-          const c = rc(top.riskLevel);
-          const hp = document.getElementById("heroPct");
-          hp.textContent = top.distanceToLiqPct.toFixed(1) + "%";
-          hp.style.color = c;
-          document.getElementById("heroSub").textContent = top.marketSymbol + (top.protocol === "kamino" ? " / USDC" : "-PERP") + " · " + top.sigmaToLiq.toFixed(1) + "σ";
-          const hb = document.getElementById("heroBar");
-          hb.style.width = Math.max(3, top.progressScore) + "%";
-          hb.style.background = c;
-        }
         document.getElementById("positions").innerHTML = s.positions.map((p) => {
-          const c = rc(p.riskLevel);
-          const title = p.protocol === "kamino" ? p.collateralSymbol + " / USDC" : p.marketSymbol + "-PERP";
-          const meta = p.protocol === "kamino" ? "HF " + p.healthFactor.toFixed(2) : p.leverage.toFixed(1) + "× " + (p.side === "short" ? "Short" : "Long");
-          const proto = p.protocol === "kamino" ? "Kamino" : "Jupiter";
-          return '<div class="card">' +
-            '<div class="card-top">' +
-              '<div><span class="card-title">' + title + '</span><span class="card-meta">' + meta + '</span></div>' +
-              '<div class="card-pct" style="color:' + c + '">' + p.distanceToLiqPct.toFixed(1) + '%</div>' +
-            '</div>' +
-            '<div class="bar-bg" style="height:4px;margin-top:12px;"><div class="bar-fill" style="width:' + Math.max(3, p.progressScore) + '%;background:' + c + '"></div></div>' +
-            '<div class="card-foot"><span>' + fmt(p.markPriceUsd) + ' → ' + fmt(p.liquidationPriceUsd) + '</span><a href="' + p.rescueUrl + '" target="_blank">' + proto + ' · Rescue →</a></div>' +
-          '</div>';
+          const st = styleFor(p);
+          const isNft = p.protocol === "nft-sol" || p.protocol === "nft-opensea";
+          const right = isNft ? p.markPriceUsd.toFixed(1) + " " + p.collateralSymbol : p.distanceToLiqPct.toFixed(1) + "%";
+          const fill = isNft ? 72 : Math.max(28, Math.min(92, Math.round((1 - p.distanceToLiqPct / 22) * 100)));
+          return '<a href="' + p.rescueUrl + '" target="_blank" style="text-decoration:none;color:inherit;">' +
+            '<div class="card">' +
+              '<div class="ico" style="background:' + st.grad + '">' + st.sym + '</div>' +
+              '<div class="mid">' +
+                '<div class="name">' + st.name + '</div>' +
+                '<div class="bar-row"><div class="bar-bg"><div class="bar-fill" style="width:' + fill + '%;background:' + st.grad + '"></div></div><div class="val">' + right + '</div></div>' +
+              '</div>' +
+            '</div></a>';
         }).join("");
       });
       es.addEventListener("alert", (ev) => {
         const a = JSON.parse(ev.data);
-        document.getElementById("toast").textContent = "Push sent · " + a.marketLabel;
+        document.getElementById("toast").textContent = "Alert sent · " + a.marketLabel;
       });
     }
     async function sendTestAlert() {
@@ -375,7 +363,7 @@ app.get("/", (_req, res) => {
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify({ wallet: w, demo: true })
       }).then(x => x.json());
-      document.getElementById("toast").textContent = "Dispatched to " + r.deliveredToSseClients + " device(s)";
+      document.getElementById("toast").textContent = "Ping sent to " + r.deliveredToSseClients + " device(s)";
     }
     connect();
   </script>

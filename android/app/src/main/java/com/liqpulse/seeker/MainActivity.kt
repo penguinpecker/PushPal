@@ -1,6 +1,7 @@
 package com.liqpulse.seeker
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -15,27 +16,26 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -58,29 +58,25 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
-// Studio OLED Carbon Palette (matched to PushPal Brand Kit)
-private val BgCanvas = Color(0xFF050507)
-private val SurfaceCard = Color(0xFF0E1014)
-private val SurfaceDock = Color(0xFF111318)
-private val SurfacePill = Color(0xFF1A1D24)
-private val Hairline = Color(0xFF1F222B)
-private val HairlineStrong = Color(0xFF2B2F3B)
-private val TextPrimary = Color(0xFFF5F5F7)
-private val TextSecondary = Color(0xFF8A8F9E)
-private val TextMuted = Color(0xFF5A5F6E)
+// Playful Modern Consumer Crypto Palette (Family Wallet × Rainbow × Cash App)
+private val BgCloud = Color(0xFFF4F6FA)
+private val CardWhite = Color(0xFFFFFFFF)
+private val ChipIdle = Color(0xFFE7EAF2)
+private val TrackSoft = Color(0xFFF0F2F7)
+private val InkDark = Color(0xFF181A20)
+private val InkMuted = Color(0xFF6B7280)
 
-private val AccentCoral = Color(0xFFFF4D4F)
-private val AccentAmber = Color(0xFFF5B731)
-private val AccentEmerald = Color(0xFF2ED573)
+private val BrandBlue = Color(0xFF2474FF)
+private val BrandBlueLight = Color(0xFF3E8BFF)
+private val MintBg = Color(0xFFDCFCE7)
+private val MintText = Color(0xFF16A34A)
+private val CoralAlert = Color(0xFFFF5349)
 
 private const val DEFAULT_WALLET = "AYWAcsgdAfxgEq9T3UYdk3hssyFC8KfHwWm1PS9geFg6"
 
-private val DisplayFont = FontFamily(
+private val RoundedDisplayFont = FontFamily(
     Font(R.font.jakarta_regular, FontWeight.Normal),
     Font(R.font.jakarta_medium, FontWeight.Medium),
     Font(R.font.jakarta_semibold, FontWeight.SemiBold),
@@ -92,42 +88,49 @@ private val MonoFont = FontFamily(
     Font(R.font.jbmono_semibold, FontWeight.SemiBold)
 )
 
+private enum class FilterTab(val label: String) {
+    ALL("All"),
+    PERPS("Perps"),
+    LEND("Lend"),
+    LP("LP"),
+    NFTS("NFTs")
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.parseColor("#050507")),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.parseColor("#050507"))
+            statusBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            ),
+            navigationBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            )
         )
         NotificationHelper.ensureChannels(this)
         setContent {
             val typography = Typography(
-                bodyLarge = TextStyle(fontFamily = DisplayFont),
-                bodyMedium = TextStyle(fontFamily = DisplayFont),
-                labelLarge = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.SemiBold)
+                bodyLarge = TextStyle(fontFamily = RoundedDisplayFont),
+                bodyMedium = TextStyle(fontFamily = RoundedDisplayFont),
+                labelLarge = TextStyle(fontFamily = RoundedDisplayFont, fontWeight = FontWeight.SemiBold)
             )
             MaterialTheme(
-                colorScheme = darkColorScheme(
-                    background = BgCanvas,
-                    surface = SurfaceCard,
-                    primary = TextPrimary,
-                    onPrimary = Color(0xFF090A0D),
-                    onBackground = TextPrimary,
-                    onSurface = TextPrimary
+                colorScheme = lightColorScheme(
+                    background = BgCloud,
+                    surface = CardWhite,
+                    primary = BrandBlue,
+                    onPrimary = Color.White,
+                    onBackground = InkDark,
+                    onSurface = InkDark
                 ),
                 typography = typography
             ) {
-                PushPalApp()
+                PushPalHome()
             }
         }
     }
-}
-
-private fun riskColor(risk: String): Color = when (risk) {
-    "CRITICAL" -> AccentCoral
-    "WARNING" -> AccentAmber
-    "WATCH" -> TextPrimary
-    else -> AccentEmerald
 }
 
 private fun formatUsd(v: Double): String {
@@ -141,46 +144,82 @@ private fun formatUsd(v: Double): String {
     }
 }
 
-private fun shortMarketTitle(pos: MonitoredPosition): String = when (pos.protocol) {
-    "kamino" -> "${pos.collateralSymbol} / USDC"
-    else -> "${pos.marketSymbol}-PERP"
+private fun friendlyName(pos: MonitoredPosition): String = when {
+    pos.protocol == "kamino" -> "Kamino"
+    pos.protocol == "save" -> "Save"
+    pos.protocol == "hyperliquid" -> "Hyperliquid"
+    pos.protocol == "raydium-lp" -> "Raydium"
+    pos.protocol == "orca-lp" -> "Orca"
+    pos.protocol == "nft-sol" || pos.protocol == "nft-opensea" ->
+        pos.marketLabel.substringBefore("·").trim().ifBlank { pos.protocolLabel }
+    pos.marketSymbol.equals("BTC", true) -> "Bitcoin"
+    pos.marketSymbol.equals("JUP", true) -> "Jupiter"
+    pos.marketSymbol.equals("SOL", true) -> "Solana"
+    else -> pos.marketSymbol
 }
 
-private fun shortMarketSubtitle(pos: MonitoredPosition): String = when (pos.protocol) {
-    "kamino" -> "${pos.collateralSymbol} / USDC · HF ${"%.2f".format(pos.healthFactor)}"
-    else -> "${pos.marketSymbol}-PERP · ${"%.1f".format(pos.leverage)}×"
+private fun friendlyRightValue(pos: MonitoredPosition): String = when (pos.protocol) {
+    "nft-sol" -> "${"%.1f".format(pos.markPriceUsd)} ${pos.collateralSymbol}"
+    "nft-opensea" -> "${"%.1f".format(pos.markPriceUsd)} ${pos.collateralSymbol}"
+    else -> "${"%.1f".format(pos.distanceToLiqPct)}%"
 }
 
-private fun shortProtocol(protocol: String): String = when (protocol) {
-    "kamino" -> "Kamino"
-    "jupiter-perps" -> "Jupiter"
-    else -> "Solana"
+private fun cardGradient(pos: MonitoredPosition): List<Color> = when {
+    pos.protocol == "kamino" -> listOf(Color(0xFF4F46E5), Color(0xFF6366F1))
+    pos.protocol == "save" -> listOf(Color(0xFF16A34A), Color(0xFF4ADE80))
+    pos.protocol == "hyperliquid" -> listOf(Color(0xFF0F766E), Color(0xFF2DD4BF))
+    pos.protocol == "raydium-lp" -> listOf(Color(0xFF0EA5E9), Color(0xFF6366F1))
+    pos.protocol == "orca-lp" -> listOf(Color(0xFF0284C7), Color(0xFF38BDF8))
+    pos.protocol == "nft-sol" -> listOf(Color(0xFFFF5349), Color(0xFFFF7A59))
+    pos.protocol == "nft-opensea" -> listOf(Color(0xFF2081E2), Color(0xFF60A5FA))
+    pos.marketSymbol.equals("BTC", true) -> listOf(Color(0xFFF7931A), Color(0xFFFFB347))
+    pos.marketSymbol.equals("JUP", true) -> listOf(Color(0xFF2CC896), Color(0xFF5AE8B5))
+    else -> listOf(BrandBlue, BrandBlueLight)
+}
+
+private fun cardBarFill(pos: MonitoredPosition): Float = when (pos.protocol) {
+    "nft-sol" -> 0.74f
+    "nft-opensea" -> 0.68f
+    else -> (1f - (pos.distanceToLiqPct / 22.0).toFloat()).coerceIn(0.28f, 0.92f)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PushPalApp() {
+fun PushPalHome() {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+    val prefs = remember { context.getSharedPreferences("pushpal_prefs", Context.MODE_PRIVATE) }
 
     val snapshot by PulseRepository.snapshot.collectAsState()
     val isMonitoring by PulseRepository.isMonitoring.collectAsState()
 
-    var serverUrl by remember { mutableStateOf(BuildConfig.DEFAULT_SERVER_URL) }
-    var wallet by remember { mutableStateOf(DEFAULT_WALLET) }
-    var includeDemo by remember { mutableStateOf(true) }
-    var thresholdPct by remember { mutableFloatStateOf(10f) }
+    var wallet by remember { mutableStateOf(prefs.getString("wallet", DEFAULT_WALLET) ?: DEFAULT_WALLET) }
+    var serverUrl by remember {
+        mutableStateOf(prefs.getString("serverUrl", BuildConfig.DEFAULT_SERVER_URL) ?: BuildConfig.DEFAULT_SERVER_URL)
+    }
+    var includeDemo by remember { mutableStateOf(prefs.getBoolean("includeDemo", true)) }
+    var thresholdPct by remember { mutableFloatStateOf(prefs.getFloat("threshold", 10f)) }
 
-    var showSettings by remember { mutableStateOf(false) }
+    var activeTab by remember { mutableStateOf(FilterTab.ALL) }
+    var showWalletSheet by remember { mutableStateOf(false) }
     var selectedPosition by remember { mutableStateOf<MonitoredPosition?>(null) }
-    var feedbackPill by remember { mutableStateOf<String?>(null) }
+    var toastMsg by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(feedbackPill) {
-        if (feedbackPill != null) {
+    LaunchedEffect(toastMsg) {
+        if (toastMsg != null) {
             delay(2200)
-            feedbackPill = null
+            toastMsg = null
         }
+    }
+
+    fun persistSettings() {
+        prefs.edit()
+            .putString("wallet", wallet.trim())
+            .putString("serverUrl", serverUrl.trim())
+            .putBoolean("includeDemo", includeDemo)
+            .putFloat("threshold", thresholdPct)
+            .apply()
     }
 
     fun launchMonitor() {
@@ -197,7 +236,7 @@ fun PushPalApp() {
     val notifPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) launchMonitor() else feedbackPill = "Allow notifications"
+        if (granted) launchMonitor() else toastMsg = "Enable notifications"
     }
 
     fun toggleLiveBar() {
@@ -227,17 +266,26 @@ fun PushPalApp() {
                     PulseRepository.fetchSnapshotOnce(serverUrl, wallet, includeDemo)
                 }
             } catch (_: Exception) {
-                feedbackPill = "Offline"
+                toastMsg = "Offline"
             }
         }
     }
 
-    val topPos = snapshot?.positions?.firstOrNull()
+    val filteredPositions = remember(snapshot, activeTab) {
+        val all = snapshot?.positions ?: emptyList()
+        when (activeTab) {
+            FilterTab.ALL -> all
+            FilterTab.PERPS -> all.filter { it.protocol == "jupiter-perps" || it.protocol == "hyperliquid" }
+            FilterTab.LEND -> all.filter { it.protocol == "kamino" || it.protocol == "save" }
+            FilterTab.LP -> all.filter { it.protocol == "raydium-lp" || it.protocol == "orca-lp" }
+            FilterTab.NFTS -> all.filter { it.protocol == "nft-sol" || it.protocol == "nft-opensea" }
+        }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(BgCanvas)
+            .background(BgCloud)
     ) {
         LazyColumn(
             modifier = Modifier
@@ -246,38 +294,42 @@ fun PushPalApp() {
             contentPadding = PaddingValues(
                 start = 20.dp,
                 end = 20.dp,
-                top = 12.dp,
-                bottom = 124.dp
+                top = 18.dp,
+                bottom = 128.dp
             ),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // 1. Minimal Studio Header
+            // 1. Playful Top Bar
             item {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Image(
                             painter = painterResource(id = R.drawable.ic_pushpal_brand),
                             contentDescription = "PushPal",
                             modifier = Modifier
-                                .size(28.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .size(42.dp)
+                                .shadow(
+                                    elevation = 8.dp,
+                                    shape = RoundedCornerShape(13.dp),
+                                    ambientColor = BrandBlue.copy(alpha = 0.25f),
+                                    spotColor = BrandBlue.copy(alpha = 0.25f)
+                                )
+                                .clip(RoundedCornerShape(13.dp))
                         )
                         Text(
-                            text = "PUSHPAL",
-                            fontFamily = DisplayFont,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 1.6.sp,
-                            color = TextSecondary
+                            text = "PushPal",
+                            fontFamily = RoundedDisplayFont,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.6).sp,
+                            color = InkDark
                         )
                     }
 
@@ -285,181 +337,245 @@ fun PushPalApp() {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        // Crisp LIVE status pill
+                        // Soft Live Status Pill
                         Surface(
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .clickable { toggleLiveBar() },
-                            color = if (isMonitoring) AccentEmerald.copy(alpha = 0.14f) else SurfaceCard,
                             shape = CircleShape,
-                            border = BorderStroke(
-                                0.6.dp,
-                                if (isMonitoring) AccentEmerald.copy(alpha = 0.35f) else Hairline
-                            )
+                            color = if (isMonitoring) MintBg else ChipIdle
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(6.dp)
+                                        .size(7.dp)
                                         .clip(CircleShape)
-                                        .background(if (isMonitoring) AccentEmerald else TextMuted)
+                                        .background(if (isMonitoring) MintText else InkMuted)
                                 )
                                 Text(
-                                    text = if (isMonitoring) "LIVE" else "IDLE",
-                                    fontFamily = MonoFont,
-                                    fontSize = 11.sp,
+                                    text = if (isMonitoring) "Live" else "Off",
+                                    fontFamily = RoundedDisplayFont,
+                                    fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = 0.8.sp,
-                                    color = if (isMonitoring) AccentEmerald else TextSecondary
+                                    color = if (isMonitoring) MintText else InkMuted
                                 )
                             }
                         }
 
-                        // Settings trigger
+                        // Playful Colorful Wallet Avatar Pill -> Watch-only Wallet Sheet
                         Box(
                             modifier = Modifier
-                                .size(32.dp)
+                                .size(40.dp)
                                 .clip(CircleShape)
-                                .background(SurfaceCard)
-                                .border(0.6.dp, Hairline, CircleShape)
-                                .clickable { showSettings = true },
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(Color(0xFFE0E7FF), Color(0xFFDBEAFE))
+                                    )
+                                )
+                                .clickable { showWalletSheet = true },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Tune,
-                                contentDescription = "Settings",
-                                tint = TextSecondary,
-                                modifier = Modifier.size(16.dp)
+                                imageVector = Icons.Rounded.AccountBalanceWallet,
+                                contentDescription = "Wallet",
+                                tint = BrandBlue,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
                 }
             }
 
-            // 2. Hero 240° Calibrated Liquidation Horizon Gauge
+            // 2. Category Filter Chips (All, Perps, Lend, LP, NFTs)
             item {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 6.dp, bottom = 10.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    LiquidationHorizonGauge(pos = topPos)
-
-                    feedbackPill?.let { msg ->
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = msg,
-                            fontFamily = MonoFont,
-                            fontSize = 11.sp,
-                            color = AccentEmerald
-                        )
+                    items(FilterTab.entries) { tab ->
+                        val active = activeTab == tab
+                        Surface(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    activeTab = tab
+                                },
+                            shape = CircleShape,
+                            color = if (active) InkDark else ChipIdle
+                        ) {
+                            Text(
+                                text = tab.label,
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
+                                fontFamily = RoundedDisplayFont,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (active) Color.White else Color(0xFF5A6072)
+                            )
+                        }
                     }
                 }
             }
 
-            // 3. Single-Row Position Cards with Live CoinGecko Sparkline + Liq Cliff Line
-            items(snapshot?.positions ?: emptyList(), key = { it.id }) { pos ->
-                InstrumentPositionCard(
-                    pos = pos,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        selectedPosition = pos
+            toastMsg?.let { msg ->
+                item {
+                    Text(
+                        text = msg,
+                        fontFamily = RoundedDisplayFont,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = BrandBlue,
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
+                }
+            }
+
+            // 3. Tactile White Position Cards (Zero Clutter)
+            if (filteredPositions.isEmpty()) {
+                item {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .shadow(
+                                elevation = 10.dp,
+                                shape = RoundedCornerShape(24.dp),
+                                ambientColor = Color(0x18181A20),
+                                spotColor = Color(0x12181A20)
+                            ),
+                        shape = RoundedCornerShape(24.dp),
+                        color = CardWhite
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(32.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (snapshot == null) "Syncing…" else "No ${activeTab.label.lowercase()} watched",
+                                fontFamily = RoundedDisplayFont,
+                                fontSize = 15.sp,
+                                color = InkMuted
+                            )
+                        }
                     }
-                )
+                }
+            } else {
+                items(filteredPositions, key = { it.id }) { pos ->
+                    PlayfulPositionCard(
+                        pos = pos,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            selectedPosition = pos
+                        }
+                    )
+                }
             }
         }
 
-        // 4. Floating Centered Capsule Dock
+        // 4. Floating Cobalt Thumb-Zone Action Dock
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color.Transparent, BgCanvas.copy(alpha = 0.9f), BgCanvas)
+                        listOf(Color.Transparent, BgCloud.copy(alpha = 0.92f), BgCloud)
                     )
                 )
                 .navigationBarsPadding()
-                .padding(bottom = 18.dp, top = 12.dp),
+                .padding(bottom = 22.dp, top = 14.dp),
             contentAlignment = Alignment.Center
         ) {
-            Surface(
-                shape = CircleShape,
-                color = SurfaceDock,
-                border = BorderStroke(0.8.dp, HairlineStrong)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.padding(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Button(
+                    onClick = { toggleLiveBar() },
+                    modifier = Modifier
+                        .height(56.dp)
+                        .shadow(
+                            elevation = 14.dp,
+                            shape = CircleShape,
+                            ambientColor = BrandBlue.copy(alpha = 0.35f),
+                            spotColor = BrandBlue.copy(alpha = 0.35f)
+                        ),
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isMonitoring) BrandBlue else InkDark,
+                        contentColor = Color.White
+                    ),
+                    contentPadding = PaddingValues(horizontal = 26.dp)
                 ) {
-                    // Left capsule toggle: Live Bar
-                    Surface(
-                        modifier = Modifier
-                            .height(44.dp)
-                            .clip(CircleShape)
-                            .clickable { toggleLiveBar() },
-                        shape = CircleShape,
-                        color = if (isMonitoring) SurfacePill else TextPrimary
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 20.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isMonitoring) AccentEmerald else Color(0xFF090A0D))
-                            )
-                            Text(
-                                text = "Live Bar",
-                                fontFamily = DisplayFont,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (isMonitoring) TextPrimary else Color(0xFF090A0D)
-                            )
-                        }
-                    }
-
-                    // Right bell action: Test Alert
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(18.dp)
                             .clip(CircleShape)
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                scope.launch {
-                                    try {
-                                        val alert = withContext(Dispatchers.IO) {
-                                            PulseRepository.triggerServerTestAlert(
-                                                serverUrl,
-                                                wallet,
-                                                includeDemo
-                                            )
-                                        }
-                                        if (!isMonitoring) {
-                                            NotificationHelper.showCriticalAlert(context, alert)
-                                        }
-                                        feedbackPill = "Alert pushed"
-                                    } catch (_: Exception) {
-                                        feedbackPill = "Alert error"
-                                    }
-                                }
-                            },
+                            .background(Color.White.copy(alpha = 0.25f)),
                         contentAlignment = Alignment.Center
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(if (isMonitoring) Color.White else Color(0xFF4ADE80))
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = if (isMonitoring) "Live Bar On" else "Start Live Bar",
+                        fontFamily = RoundedDisplayFont,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
+
+                // Crisp White Circular Alert Bell
+                Surface(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .shadow(
+                            elevation = 10.dp,
+                            shape = CircleShape,
+                            ambientColor = Color(0x22181A20),
+                            spotColor = Color(0x18181A20)
+                        )
+                        .clip(CircleShape)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            scope.launch {
+                                try {
+                                    val alert = withContext(Dispatchers.IO) {
+                                        PulseRepository.triggerServerTestAlert(
+                                            serverUrl,
+                                            wallet,
+                                            includeDemo
+                                        )
+                                    }
+                                    if (!isMonitoring) {
+                                        NotificationHelper.showCriticalAlert(context, alert)
+                                    }
+                                    toastMsg = "Push sent!"
+                                } catch (_: Exception) {
+                                    toastMsg = "Alert failed"
+                                }
+                            }
+                        },
+                    shape = CircleShape,
+                    color = CardWhite
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Outlined.Notifications,
                             contentDescription = "Test Alert",
-                            tint = TextSecondary,
-                            modifier = Modifier.size(21.dp)
+                            tint = InkDark,
+                            modifier = Modifier.size(24.dp)
                         )
                     }
                 }
@@ -467,14 +583,14 @@ fun PushPalApp() {
         }
     }
 
-    // Bottom Sheet 1: Position Detail + Full Sparkline Chart + 1-Tap Rescue
+    // Light Bottom Sheet 1: Position Detail + Live CoinGecko Sparkline + 1-Tap Rescue
     selectedPosition?.let { pos ->
         ModalBottomSheet(
             onDismissRequest = { selectedPosition = null },
-            containerColor = SurfaceCard,
-            dragHandle = { BottomSheetDefaults.DragHandle(color = HairlineStrong) }
+            containerColor = CardWhite,
+            dragHandle = { BottomSheetDefaults.DragHandle(color = ChipIdle) }
         ) {
-            PositionRescueSheet(
+            LightRescueSheet(
                 pos = pos,
                 onRescue = {
                     selectedPosition = null
@@ -484,14 +600,14 @@ fun PushPalApp() {
         }
     }
 
-    // Bottom Sheet 2: Settings
-    if (showSettings) {
+    // Light Bottom Sheet 2: Read-Only Wallet & Alert Threshold
+    if (showWalletSheet) {
         ModalBottomSheet(
-            onDismissRequest = { showSettings = false },
-            containerColor = SurfaceCard,
-            dragHandle = { BottomSheetDefaults.DragHandle(color = HairlineStrong) }
+            onDismissRequest = { showWalletSheet = false },
+            containerColor = CardWhite,
+            dragHandle = { BottomSheetDefaults.DragHandle(color = ChipIdle) }
         ) {
-            SettingsSheet(
+            LightWalletSheet(
                 wallet = wallet,
                 serverUrl = serverUrl,
                 thresholdPct = thresholdPct,
@@ -501,16 +617,17 @@ fun PushPalApp() {
                 onThresholdChange = { thresholdPct = it },
                 onDemoChange = { includeDemo = it },
                 onSave = {
+                    persistSettings()
                     scope.launch {
                         try {
                             withContext(Dispatchers.IO) {
                                 PulseRepository.fetchSnapshotOnce(serverUrl, wallet, includeDemo)
                             }
                             if (isMonitoring) launchMonitor()
-                            showSettings = false
-                            feedbackPill = "Synced"
+                            showWalletSheet = false
+                            toastMsg = "Wallet updated"
                         } catch (_: Exception) {
-                            feedbackPill = "Sync error"
+                            toastMsg = "Sync failed"
                         }
                     }
                 }
@@ -519,249 +636,254 @@ fun PushPalApp() {
     }
 }
 
-/**
- * 240-degree precision radial horizon gauge inspired by Whoop & Flighty.
- * Sweep reflects live liquidation tension (higher sweep = closer to liquidation).
- */
 @Composable
-private fun LiquidationHorizonGauge(pos: MonitoredPosition?) {
-    // Convert safety progress (0=liquidated, 100=safe) to risk tension sweep (0.12..0.92)
-    val targetTension = if (pos != null) {
-        (1f - (pos.progressScore / 100f)).coerceIn(0.10f, 0.90f)
-    } else {
-        0.25f
-    }
-
-    val animatedTension by animateFloatAsState(
-        targetValue = targetTension,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessLow
-        ),
-        label = "gaugeSweep"
-    )
-
-    val accent = if (pos != null) riskColor(pos.riskLevel) else TextMuted
-
+private fun PlayfulEmblem(pos: MonitoredPosition, sizeDp: Int = 52) {
+    val grad = cardGradient(pos)
     Box(
-        modifier = Modifier.size(286.dp),
+        modifier = Modifier
+            .size(sizeDp.dp)
+            .clip(CircleShape)
+            .background(Brush.linearGradient(grad)),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val outerTickRadius = size.minDimension * 0.485f
-            val arcRadius = size.minDimension * 0.395f
-            val strokePx = 11.dp.toPx()
-
-            val startAngle = 150f
-            val totalSweep = 240f
-            val tickCount = 60
-
-            // Precision calibrated outer dial ticks
-            for (i in 0..tickCount) {
-                val frac = i / tickCount.toFloat()
-                val angleDeg = startAngle + frac * totalSweep
-                val rad = angleDeg * (PI / 180.0)
-                val isMajor = i % 10 == 0
-                val innerR = outerTickRadius - if (isMajor) 12.dp.toPx() else 6.dp.toPx()
-                val p1 = Offset(
-                    center.x + (innerR * cos(rad)).toFloat(),
-                    center.y + (innerR * sin(rad)).toFloat()
-                )
-                val p2 = Offset(
-                    center.x + (outerTickRadius * cos(rad)).toFloat(),
-                    center.y + (outerTickRadius * sin(rad)).toFloat()
-                )
-                drawLine(
-                    color = if (isMajor) Color(0xFF4A4F5E) else Color(0xFF232630),
-                    start = p1,
-                    end = p2,
-                    strokeWidth = if (isMajor) 1.6.dp.toPx() else 1.dp.toPx(),
-                    cap = StrokeCap.Round
+        when {
+            pos.protocol == "kamino" -> {
+                Text(
+                    text = "K",
+                    fontFamily = RoundedDisplayFont,
+                    fontSize = (sizeDp * 0.44f).sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
                 )
             }
-
-            val arcTopLeft = Offset(center.x - arcRadius, center.y - arcRadius)
-            val arcSize = Size(arcRadius * 2f, arcRadius * 2f)
-
-            // Base arc track
-            drawArc(
-                color = Color(0xFF1A1D25),
-                startAngle = startAngle,
-                sweepAngle = totalSweep,
-                useCenter = false,
-                topLeft = arcTopLeft,
-                size = arcSize,
-                style = Stroke(width = strokePx, cap = StrokeCap.Round)
-            )
-
-            // Subtle ambient glow under active arc
-            val activeSweep = totalSweep * animatedTension
-            drawArc(
-                color = accent.copy(alpha = 0.22f),
-                startAngle = startAngle,
-                sweepAngle = activeSweep,
-                useCenter = false,
-                topLeft = arcTopLeft,
-                size = arcSize,
-                style = Stroke(width = strokePx * 1.9f, cap = StrokeCap.Round)
-            )
-
-            // Active luminous horizon arc
-            drawArc(
-                color = accent,
-                startAngle = startAngle,
-                sweepAngle = activeSweep,
-                useCenter = false,
-                topLeft = arcTopLeft,
-                size = arcSize,
-                style = Stroke(width = strokePx, cap = StrokeCap.Round)
-            )
-        }
-
-        // Center hero figure + minimal identifier
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(
-                text = if (pos != null) "${"%.1f".format(pos.distanceToLiqPct)}%" else "--%",
-                fontFamily = DisplayFont,
-                fontSize = 54.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-2.2).sp,
-                color = if (pos != null) accent else TextMuted
-            )
-            Text(
-                text = if (pos != null) shortMarketSubtitle(pos) else "Syncing",
-                fontFamily = MonoFont,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.Medium,
-                color = TextSecondary
-            )
-        }
-
-        // Horizon endpoints "-" and "+"
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .width(168.dp)
-                .padding(bottom = 18.dp),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text("−", fontFamily = MonoFont, fontSize = 15.sp, color = TextMuted)
-            Text("+", fontFamily = MonoFont, fontSize = 15.sp, color = TextMuted)
-        }
-    }
-}
-
-/**
- * Custom crisp monochrome token emblem matching PushPal's hardware-instrument aesthetic.
- */
-@Composable
-private fun TokenEmblem(symbol: String, modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .size(34.dp)
-            .clip(CircleShape)
-            .background(Color(0xFF151820))
-            .border(0.7.dp, Color(0xFF242834), CircleShape),
-        contentAlignment = Alignment.Center
-    ) {
-        when (symbol.uppercase()) {
-            "BTC", "WBTC" -> {
+            pos.protocol == "save" -> {
+                Text(
+                    text = "S",
+                    fontFamily = RoundedDisplayFont,
+                    fontSize = (sizeDp * 0.44f).sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+            }
+            pos.protocol == "hyperliquid" -> {
+                Text(
+                    text = "H",
+                    fontFamily = RoundedDisplayFont,
+                    fontSize = (sizeDp * 0.44f).sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+            }
+            pos.protocol == "raydium-lp" -> {
+                Text(
+                    text = "R",
+                    fontFamily = RoundedDisplayFont,
+                    fontSize = (sizeDp * 0.44f).sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+            }
+            pos.protocol == "orca-lp" -> {
+                Canvas(modifier = Modifier.size((sizeDp * 0.54f).dp)) {
+                    val w = size.width
+                    val h = size.height
+                    val p = Path().apply {
+                        moveTo(w * 0.1f, h * 0.65f)
+                        quadraticTo(w * 0.5f, h * 0.15f, w * 0.9f, h * 0.65f)
+                    }
+                    drawPath(p, color = Color.White, style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round))
+                    drawCircle(color = Color.White, radius = h * 0.12f, center = Offset(w * 0.5f, h * 0.72f))
+                }
+            }
+            pos.protocol == "nft-opensea" -> {
+                // Crisp minimal sail emblem for OpenSea
+                Canvas(modifier = Modifier.size((sizeDp * 0.52f).dp)) {
+                    val w = size.width
+                    val h = size.height
+                    val sail = Path().apply {
+                        moveTo(w * 0.52f, h * 0.12f)
+                        lineTo(w * 0.84f, h * 0.64f)
+                        lineTo(w * 0.22f, h * 0.64f)
+                        close()
+                    }
+                    drawPath(sail, color = Color.White)
+                    drawLine(
+                        color = Color.White,
+                        start = Offset(w * 0.14f, h * 0.78f),
+                        end = Offset(w * 0.86f, h * 0.78f),
+                        strokeWidth = 2.8.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+            pos.protocol == "nft-sol" -> {
+                // Crisp playful eye emblem for Mad Lads / NFTs
+                Canvas(modifier = Modifier.size((sizeDp * 0.54f).dp)) {
+                    val w = size.width
+                    val h = size.height
+                    val eyePath = Path().apply {
+                        moveTo(0f, h * 0.5f)
+                        quadraticTo(w * 0.5f, 0f, w, h * 0.5f)
+                        quadraticTo(w * 0.5f, h, 0f, h * 0.5f)
+                        close()
+                    }
+                    drawPath(eyePath, color = Color.White)
+                    drawCircle(
+                        color = Color(0xFF181A20),
+                        radius = h * 0.22f,
+                        center = Offset(w * 0.5f, h * 0.5f)
+                    )
+                    drawCircle(
+                        color = Color.White,
+                        radius = h * 0.08f,
+                        center = Offset(w * 0.56f, h * 0.44f)
+                    )
+                }
+            }
+            pos.marketSymbol.equals("BTC", true) -> {
                 Text(
                     text = "₿",
-                    fontFamily = DisplayFont,
-                    fontSize = 16.sp,
+                    fontFamily = RoundedDisplayFont,
+                    fontSize = (sizeDp * 0.48f).sp,
                     fontWeight = FontWeight.Bold,
-                    color = TextPrimary
+                    color = Color.White
                 )
             }
-            "SOL", "MSOL", "JITOSOL" -> {
-                Canvas(modifier = Modifier.size(16.dp)) {
+            pos.marketSymbol.equals("JUP", true) -> {
+                Canvas(modifier = Modifier.size((sizeDp * 0.54f).dp)) {
                     val w = size.width
                     val h = size.height
-                    val barH = h * 0.16f
-                    val skew = w * 0.16f
-                    for (idx in 0..2) {
-                        val y = h * (0.18f + idx * 0.28f)
-                        val p = Path().apply {
-                            if (idx % 2 == 0) {
-                                moveTo(skew, y)
-                                lineTo(w, y)
-                                lineTo(w - skew, y + barH)
-                                lineTo(0f, y + barH)
-                            } else {
-                                moveTo(0f, y)
-                                lineTo(w - skew, y)
-                                lineTo(w, y + barH)
-                                lineTo(skew, y + barH)
-                            }
-                            close()
-                        }
-                        drawPath(p, color = TextPrimary)
-                    }
-                }
-            }
-            "JUP" -> {
-                Canvas(modifier = Modifier.size(18.dp)) {
-                    val w = size.width
-                    val h = size.height
-                    val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
+                    val stroke = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round)
                     for (i in 0..2) {
-                        val yOff = h * (0.24f + i * 0.24f)
+                        val y = h * (0.25f + i * 0.24f)
                         val p = Path().apply {
-                            moveTo(w * 0.12f, yOff + h * 0.08f)
-                            quadraticTo(w * 0.5f, yOff - h * 0.12f, w * 0.88f, yOff + h * 0.08f)
+                            moveTo(w * 0.1f, y + h * 0.08f)
+                            quadraticTo(w * 0.5f, y - h * 0.14f, w * 0.9f, y + h * 0.08f)
                         }
-                        drawPath(p, color = TextPrimary.copy(alpha = 1f - i * 0.2f), style = stroke)
+                        drawPath(p, color = Color.White, style = stroke)
                     }
                 }
             }
             else -> {
                 Text(
-                    text = symbol.take(2).uppercase(),
-                    fontFamily = MonoFont,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = TextPrimary
+                    text = pos.marketSymbol.take(2).uppercase(),
+                    fontFamily = RoundedDisplayFont,
+                    fontSize = (sizeDp * 0.34f).sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
                 )
             }
         }
     }
 }
 
-/**
- * Live CoinGecko 24h OHLCV sparkline with a horizontal dashed Liquidation Cliff line.
- */
 @Composable
-private fun LiquidationSparkline(
+private fun PlayfulPositionCard(
+    pos: MonitoredPosition,
+    onClick: () -> Unit
+) {
+    val grad = cardGradient(pos)
+    val fill by animateFloatAsState(
+        targetValue = cardBarFill(pos),
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "barFill"
+    )
+
+    Surface(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = 12.dp,
+                shape = RoundedCornerShape(24.dp),
+                ambientColor = Color(0x16181A20),
+                spotColor = Color(0x10181A20)
+            ),
+        shape = RoundedCornerShape(24.dp),
+        color = CardWhite
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            PlayfulEmblem(pos = pos, sizeDp = 50)
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = friendlyName(pos),
+                    fontFamily = RoundedDisplayFont,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.3).sp,
+                    color = InkDark,
+                    maxLines = 1
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(10.dp)
+                            .clip(CircleShape)
+                            .background(TrackSoft)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(fill)
+                                .clip(CircleShape)
+                                .background(Brush.horizontalGradient(grad))
+                        )
+                    }
+
+                    Text(
+                        text = friendlyRightValue(pos),
+                        fontFamily = RoundedDisplayFont,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = InkDark
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LightSparklineChart(
     points: List<Double>,
     markPrice: Double,
     liqPrice: Double,
-    isCritical: Boolean,
+    lineColor: Color,
     modifier: Modifier = Modifier
 ) {
     Canvas(modifier = modifier) {
         val data = if (points.size >= 4) {
             points
         } else {
-            // Deterministic micro-curve anchored to real markPrice if OHLCV unavailable
             val base = if (markPrice > 0) markPrice else 100.0
-            listOf(
-                base * 0.992,
-                base * 0.996,
-                base * 0.991,
-                base * 1.003,
-                base * 1.001,
-                base
-            )
+            listOf(base * 0.992, base * 0.998, base * 0.995, base * 1.004, base)
         }
-
-        val allValues = if (liqPrice > 0) data + liqPrice else data
-        val rawMin = allValues.minOrNull() ?: 0.0
-        val rawMax = allValues.maxOrNull() ?: 1.0
+        val all = if (liqPrice > 0 && liqPrice < data.max() * 2 && liqPrice > data.min() * 0.5) {
+            data + liqPrice
+        } else {
+            data
+        }
+        val rawMin = all.minOrNull() ?: 0.0
+        val rawMax = all.maxOrNull() ?: 1.0
         val pad = ((rawMax - rawMin).coerceAtLeast(rawMax * 0.008)) * 0.18
         val minV = rawMin - pad
         val maxV = rawMax + pad
@@ -772,122 +894,48 @@ private fun LiquidationSparkline(
             return size.height * (1f - norm)
         }
 
-        // Dashed horizontal Liquidation Cliff line
-        if (liqPrice > 0) {
+        if (liqPrice in minV..maxV) {
             val liqY = yFor(liqPrice)
             drawLine(
-                color = if (isCritical) AccentCoral.copy(alpha = 0.72f) else TextMuted.copy(alpha = 0.65f),
+                color = CoralAlert.copy(alpha = 0.7f),
                 start = Offset(0f, liqY),
                 end = Offset(size.width, liqY),
-                strokeWidth = 1.dp.toPx(),
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f), 0f)
+                strokeWidth = 1.4.dp.toPx(),
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
             )
         }
 
-        // Smooth CoinGecko price trajectory
         val path = Path()
         val stepX = size.width / (data.size - 1).coerceAtLeast(1)
-        data.forEachIndexed { idx, value ->
+        data.forEachIndexed { idx, v ->
             val x = idx * stepX
-            val y = yFor(value)
+            val y = yFor(v)
             if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
         }
 
         drawPath(
             path = path,
-            color = Color(0xFFB4B9C6),
-            style = Stroke(
-                width = 1.5.dp.toPx(),
-                cap = StrokeCap.Round,
-                join = StrokeJoin.Round
-            )
+            color = lineColor,
+            style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
 
-        // Live mark endpoint dot
-        val lastX = (data.size - 1) * stepX
-        val lastY = yFor(data.last())
         drawCircle(
-            color = if (isCritical) AccentCoral else TextPrimary,
-            radius = 2.4.dp.toPx(),
-            center = Offset(lastX, lastY)
+            color = lineColor,
+            radius = 4.dp.toPx(),
+            center = Offset((data.size - 1) * stepX, yFor(data.last()))
         )
     }
 }
 
 @Composable
-private fun InstrumentPositionCard(
-    pos: MonitoredPosition,
-    onClick: () -> Unit
-) {
-    val isCrit = pos.riskLevel == "CRITICAL"
-    val pctColor = when (pos.riskLevel) {
-        "CRITICAL" -> AccentCoral
-        "WARNING" -> TextPrimary
-        else -> TextSecondary
-    }
-
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick),
-        color = SurfaceCard,
-        shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(0.6.dp, Hairline)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 15.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.weight(1.15f)
-            ) {
-                TokenEmblem(symbol = pos.marketSymbol)
-                Text(
-                    text = shortMarketTitle(pos),
-                    fontFamily = DisplayFont,
-                    fontSize = 15.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.2).sp,
-                    color = TextPrimary,
-                    maxLines = 1
-                )
-            }
-
-            LiquidationSparkline(
-                points = pos.coingeckoRisk?.sparkline ?: emptyList(),
-                markPrice = pos.markPriceUsd,
-                liqPrice = pos.liquidationPriceUsd,
-                isCritical = isCrit,
-                modifier = Modifier
-                    .weight(0.9f)
-                    .height(26.dp)
-                    .padding(horizontal = 8.dp)
-            )
-
-            Text(
-                text = "${"%.1f".format(pos.distanceToLiqPct)}%",
-                fontFamily = MonoFont,
-                fontSize = 15.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = pctColor,
-                modifier = Modifier.padding(start = 6.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun PositionRescueSheet(
+private fun LightRescueSheet(
     pos: MonitoredPosition,
     onRescue: () -> Unit
 ) {
-    val accent = riskColor(pos.riskLevel)
+    val accent = cardGradient(pos).first()
+    val isNft = pos.protocol == "nft-sol" || pos.protocol == "nft-opensea"
+    val isLp = pos.protocol == "raydium-lp" || pos.protocol == "orca-lp"
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -903,62 +951,68 @@ private fun PositionRescueSheet(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                TokenEmblem(symbol = pos.marketSymbol, modifier = Modifier.size(38.dp))
+                PlayfulEmblem(pos = pos, sizeDp = 46)
                 Column {
                     Text(
-                        text = shortMarketTitle(pos),
-                        fontFamily = DisplayFont,
-                        fontSize = 20.sp,
+                        text = friendlyName(pos),
+                        fontFamily = RoundedDisplayFont,
+                        fontSize = 21.sp,
                         fontWeight = FontWeight.Bold,
-                        color = TextPrimary
+                        color = InkDark
                     )
                     Text(
-                        text = "${shortProtocol(pos.protocol)} · ${shortMarketSubtitle(pos).substringAfter("· ").trim()}",
-                        fontFamily = MonoFont,
-                        fontSize = 12.sp,
-                        color = TextSecondary
+                        text = pos.marketLabel,
+                        fontFamily = RoundedDisplayFont,
+                        fontSize = 13.sp,
+                        color = InkMuted
                     )
                 }
             }
             Text(
-                text = "${"%.2f".format(pos.distanceToLiqPct)}%",
-                fontFamily = MonoFont,
+                text = friendlyRightValue(pos),
+                fontFamily = RoundedDisplayFont,
                 fontSize = 22.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = accent
+                fontWeight = FontWeight.Bold,
+                color = if (pos.riskLevel == "CRITICAL") CoralAlert else InkDark
             )
         }
 
-        // Larger live CoinGecko sparkline + dashed liquidation cliff
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(84.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(BgCanvas)
-                .border(0.6.dp, Hairline, RoundedCornerShape(14.dp))
-                .padding(horizontal = 14.dp, vertical = 12.dp)
+                .height(88.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(BgCloud)
+                .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
-            LiquidationSparkline(
+            LightSparklineChart(
                 points = pos.coingeckoRisk?.sparkline ?: emptyList(),
                 markPrice = pos.markPriceUsd,
-                liqPrice = pos.liquidationPriceUsd,
-                isCritical = pos.riskLevel == "CRITICAL",
+                liqPrice = if (isNft) 0.0 else pos.liquidationPriceUsd,
+                lineColor = accent,
                 modifier = Modifier.fillMaxSize()
             )
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
-            SheetMetric("Mark", formatUsd(pos.markPriceUsd))
-            SheetMetric("Liquidation", formatUsd(pos.liquidationPriceUsd), accent)
-            SheetMetric("Size", formatUsd(pos.sizeUsd))
-            SheetMetric("Collateral", formatUsd(pos.collateralUsd))
-            pos.coingeckoRisk?.let { cg ->
-                SheetMetric("24h Vol", "${"%.1f".format(cg.realizedVol24hPct)}% · ${"%.1f".format(pos.sigmaToLiq)}σ")
-                if (cg.anomalousTradesCount > 0) {
-                    SheetMetric("Anomalies", "${cg.anomalousTradesCount}", AccentAmber)
+            if (isNft) {
+                LightMetricRow("Floor", "${"%.2f".format(pos.markPriceUsd)} ${pos.collateralSymbol}")
+                LightMetricRow("Alert Trigger", "${"%.2f".format(pos.liquidationPriceUsd)} ${pos.collateralSymbol}", CoralAlert)
+                LightMetricRow("Floor USD", formatUsd(pos.sizeUsd))
+                pos.coingeckoRisk?.whaleWarning?.let { LightMetricRow("Market", it) }
+            } else {
+                LightMetricRow("Mark", formatUsd(pos.markPriceUsd))
+                LightMetricRow(
+                    if (isLp) "Range Edge" else "Liquidation",
+                    formatUsd(pos.liquidationPriceUsd),
+                    CoralAlert
+                )
+                LightMetricRow("Size", formatUsd(pos.sizeUsd))
+                LightMetricRow("Collateral", formatUsd(pos.collateralUsd))
+                pos.coingeckoRisk?.let { cg ->
+                    LightMetricRow("24h Vol", "${"%.1f".format(cg.realizedVol24hPct)}% · ${"%.1f".format(pos.sigmaToLiq)}σ")
                 }
             }
         }
@@ -967,43 +1021,43 @@ private fun PositionRescueSheet(
             onClick = onRescue,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp),
+                .height(54.dp),
             shape = CircleShape,
             colors = ButtonDefaults.buttonColors(
-                containerColor = TextPrimary,
-                contentColor = Color(0xFF090A0D)
+                containerColor = BrandBlue,
+                contentColor = Color.White
             )
         ) {
             Text(
-                text = "Rescue on ${shortProtocol(pos.protocol)}",
-                fontFamily = DisplayFont,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Color(0xFF090A0D)
+                text = pos.rescueLabel,
+                fontFamily = RoundedDisplayFont,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
             )
         }
     }
 }
 
 @Composable
-private fun SheetMetric(label: String, value: String, valueColor: Color = TextPrimary) {
+private fun LightMetricRow(label: String, value: String, valueColor: Color = InkDark) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(text = label, fontFamily = DisplayFont, fontSize = 14.sp, color = TextSecondary)
+        Text(text = label, fontFamily = RoundedDisplayFont, fontSize = 14.sp, color = InkMuted)
         Text(
             text = value,
             fontFamily = MonoFont,
             fontSize = 14.sp,
-            fontWeight = FontWeight.Medium,
+            fontWeight = FontWeight.SemiBold,
             color = valueColor
         )
     }
 }
 
 @Composable
-private fun SettingsSheet(
+private fun LightWalletSheet(
     wallet: String,
     serverUrl: String,
     thresholdPct: Float,
@@ -1023,23 +1077,24 @@ private fun SettingsSheet(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text(
-            text = "Settings",
-            fontFamily = DisplayFont,
-            fontSize = 20.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = TextPrimary
+            text = "Watch Wallet",
+            fontFamily = RoundedDisplayFont,
+            fontSize = 21.sp,
+            fontWeight = FontWeight.Bold,
+            color = InkDark
         )
 
         OutlinedTextField(
             value = wallet,
             onValueChange = onWalletChange,
-            label = { Text("Wallet", fontSize = 12.sp) },
+            label = { Text("Solana Address (Read-Only)", fontSize = 12.sp) },
             singleLine = true,
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth(),
             textStyle = LocalTextStyle.current.copy(
                 fontFamily = MonoFont,
-                fontSize = 13.sp
+                fontSize = 13.sp,
+                color = InkDark
             )
         )
 
@@ -1048,12 +1103,13 @@ private fun SettingsSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("Alert Threshold", fontFamily = DisplayFont, fontSize = 14.sp, color = TextSecondary)
+                Text("Alert Below", fontFamily = RoundedDisplayFont, fontSize = 14.sp, color = InkMuted)
                 Text(
-                    "< ${thresholdPct.roundToInt()}%",
-                    fontFamily = MonoFont,
-                    fontSize = 14.sp,
-                    color = AccentAmber
+                    "${thresholdPct.roundToInt()}%",
+                    fontFamily = RoundedDisplayFont,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = BrandBlue
                 )
             }
             Slider(
@@ -1061,9 +1117,9 @@ private fun SettingsSheet(
                 onValueChange = onThresholdChange,
                 valueRange = 2f..25f,
                 colors = SliderDefaults.colors(
-                    thumbColor = TextPrimary,
-                    activeTrackColor = TextPrimary,
-                    inactiveTrackColor = HairlineStrong
+                    thumbColor = BrandBlue,
+                    activeTrackColor = BrandBlue,
+                    inactiveTrackColor = ChipIdle
                 )
             )
         }
@@ -1073,11 +1129,12 @@ private fun SettingsSheet(
             onValueChange = onServerUrlChange,
             label = { Text("Server", fontSize = 12.sp) },
             singleLine = true,
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth(),
             textStyle = LocalTextStyle.current.copy(
                 fontFamily = MonoFont,
-                fontSize = 12.sp
+                fontSize = 12.sp,
+                color = InkDark
             )
         )
 
@@ -1086,13 +1143,13 @@ private fun SettingsSheet(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Demo Positions", fontFamily = DisplayFont, fontSize = 14.sp, color = TextSecondary)
+            Text("Show Demo Feed", fontFamily = RoundedDisplayFont, fontSize = 14.sp, color = InkMuted)
             Switch(
                 checked = includeDemo,
                 onCheckedChange = onDemoChange,
                 colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color(0xFF090A0D),
-                    checkedTrackColor = TextPrimary
+                    checkedThumbColor = Color.White,
+                    checkedTrackColor = BrandBlue
                 )
             )
         }
@@ -1101,19 +1158,19 @@ private fun SettingsSheet(
             onClick = onSave,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp),
+                .height(54.dp),
             shape = CircleShape,
             colors = ButtonDefaults.buttonColors(
-                containerColor = TextPrimary,
-                contentColor = Color(0xFF090A0D)
+                containerColor = BrandBlue,
+                contentColor = Color.White
             )
         ) {
             Text(
                 text = "Save",
-                fontFamily = DisplayFont,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Color(0xFF090A0D)
+                fontFamily = RoundedDisplayFont,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
             )
         }
     }
