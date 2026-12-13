@@ -12,8 +12,8 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 
 object NotificationHelper {
-    const val CHANNEL_LIVE_BAR = "liqpulse_live_bar"
-    const val CHANNEL_CRITICAL = "liqpulse_critical_alerts"
+    const val CHANNEL_LIVE_BAR = "pushpal_live_bar"
+    const val CHANNEL_CRITICAL = "pushpal_alerts"
     const val NOTIF_ID_LIVE_BAR = 1001
     private var criticalNotifSeq = 2000
 
@@ -23,22 +23,20 @@ object NotificationHelper {
 
         val liveBarChannel = NotificationChannel(
             CHANNEL_LIVE_BAR,
-            "Live Position Progress Bar",
+            "Live Position Bar",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Persistent Solana Kamino & Perps liquidation distance bar"
             setShowBadge(false)
         }
 
         val criticalChannel = NotificationChannel(
             CHANNEL_CRITICAL,
-            "Liquidation & Whale Alerts",
+            "Liquidation Alerts",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "High-priority warnings when a position approaches liquidation"
             enableVibration(true)
-            vibrationPattern = longArrayOf(0, 300, 150, 400)
-            lightColor = Color.parseColor("#F43F5E")
+            vibrationPattern = longArrayOf(0, 260, 120, 340)
+            lightColor = Color.parseColor("#FB7185")
         }
 
         nm.createNotificationChannel(liveBarChannel)
@@ -46,20 +44,38 @@ object NotificationHelper {
     }
 
     private fun riskColorInt(risk: String): Int = when (risk) {
-        "CRITICAL" -> Color.parseColor("#F43F5E")
-        "WARNING" -> Color.parseColor("#F59E0B")
-        "WATCH" -> Color.parseColor("#94A3B8")
-        else -> Color.parseColor("#10B981")
+        "CRITICAL" -> Color.parseColor("#FB7185")
+        "WARNING" -> Color.parseColor("#FBBF24")
+        "WATCH" -> Color.parseColor("#A1A1AA")
+        else -> Color.parseColor("#34D399")
+    }
+
+    fun formatCompactPrice(v: Double): String = when {
+        v >= 1000 -> "$${"%,.0f".format(v)}"
+        v >= 1 -> "$${"%.2f".format(v)}"
+        else -> "$${"%.4f".format(v)}"
     }
 
     fun buildLiveProgressNotification(
         context: Context,
-        title: String,
-        body: String,
-        progress: Int,
-        riskLevel: String,
-        rescueUrl: String?
+        snapshot: WalletSnapshot?
     ): Notification {
+        val top = snapshot?.positions?.firstOrNull()
+        val progress = snapshot?.overallProgress ?: 50
+        val riskLevel = snapshot?.overallRisk ?: "WATCH"
+
+        val title = if (top != null) {
+            "${top.marketSymbol} · ${"%.1f".format(top.distanceToLiqPct)}% to liq"
+        } else {
+            "PushPal · Watching"
+        }
+
+        val body = if (top != null) {
+            "${formatCompactPrice(top.markPriceUsd)} → ${formatCompactPrice(top.liquidationPriceUsd)} · ${"%.1f".format(top.sigmaToLiq)}σ"
+        } else {
+            "Connecting to Solana positions"
+        }
+
         val openAppIntent = PendingIntent.getActivity(
             context,
             0,
@@ -78,17 +94,10 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val compactTitle = title
-            .replace("CRITICAL · ", "")
-            .replace("WARNING · ", "")
-            .replace("LIQUIDATION ALERT · ", "Liq Alert · ")
-            .replace("LIQUIDATION IMMINENT · ", "Liq Imminent · ")
-
         val builder = NotificationCompat.Builder(context, CHANNEL_LIVE_BAR)
             .setSmallIcon(R.drawable.ic_pulse_status)
-            .setContentTitle(compactTitle)
+            .setContentTitle(title)
             .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setColor(riskColorInt(riskLevel))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -96,14 +105,14 @@ object NotificationHelper {
             .setProgress(100, progress.coerceIn(0, 100), false)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
 
-        if (!rescueUrl.isNullOrBlank()) {
+        if (top != null && top.rescueUrl.isNotBlank()) {
             val rescuePending = PendingIntent.getActivity(
                 context,
                 2,
-                Intent(Intent.ACTION_VIEW, Uri.parse(rescueUrl)),
+                Intent(Intent.ACTION_VIEW, Uri.parse(top.rescueUrl)),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            builder.addAction(0, "1-Tap Rescue", rescuePending)
+            builder.addAction(0, "Rescue", rescuePending)
         }
 
         builder.addAction(0, "Pause", stopIntent)
@@ -130,22 +139,22 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val compactAlertTitle = alert.title
-            .replace("LIQUIDATION ALERT · ", "Liq Alert · ")
-            .replace("LIQUIDATION IMMINENT · ", "Liq Imminent · ")
+        val cleanTitle = alert.title
+            .replace("LIQUIDATION ALERT · ", "Alert · ")
+            .replace("LIQUIDATION IMMINENT · ", "Liq Near · ")
+            .replace("Margin Warning · ", "Warning · ")
 
         val notif = NotificationCompat.Builder(context, CHANNEL_CRITICAL)
             .setSmallIcon(R.drawable.ic_pulse_status)
-            .setContentTitle(compactAlertTitle)
-            .setContentText(alert.body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(alert.body))
+            .setContentTitle(cleanTitle)
+            .setContentText("${"%.1f".format(alert.distanceToLiqPct)}% to liquidation")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setColor(riskColorInt(alert.severity))
             .setAutoCancel(true)
             .setProgress(100, alert.progressScore.coerceIn(0, 100), false)
             .setContentIntent(openAppIntent)
-            .addAction(0, "Rescue Now", rescuePending)
+            .addAction(0, "Rescue", rescuePending)
             .build()
 
         criticalNotifSeq += 1

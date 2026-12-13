@@ -27,13 +27,17 @@ Built for **Long Tail: A CoinGecko API Hackathon on Solana**.
 
 <table>
   <tr>
-    <td align="center" width="50%">
-      <strong>Seeker App — Live Position Monitor</strong><br /><br />
-      <img src="docs/app-home.png" alt="PushPal Solana Seeker Home Screen" width="320" />
+    <td align="center" width="33%">
+      <strong>Home</strong><br /><br />
+      <img src="docs/app-home.png" alt="PushPal Solana Seeker Home" width="240" />
     </td>
-    <td align="center" width="50%">
-      <strong>Android Notification Bar — Live Progress &amp; Alerts</strong><br /><br />
-      <img src="docs/notification-bar.png" alt="PushPal Android Notification Bar Progress and Critical Liquidation Alerts" width="320" />
+    <td align="center" width="33%">
+      <strong>1-Tap Rescue Sheet</strong><br /><br />
+      <img src="docs/position-sheet.png" alt="PushPal Position Rescue Sheet" width="240" />
+    </td>
+    <td align="center" width="33%">
+      <strong>Notification Bar</strong><br /><br />
+      <img src="docs/notification-bar.png" alt="PushPal Live Android Notification Bar" width="240" />
     </td>
   </tr>
 </table>

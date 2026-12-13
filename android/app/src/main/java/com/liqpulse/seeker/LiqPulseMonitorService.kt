@@ -35,7 +35,7 @@ object PulseRepository {
     private val _isMonitoring = MutableStateFlow(false)
     val isMonitoring: StateFlow<Boolean> = _isMonitoring.asStateFlow()
 
-    private val _connectionState = MutableStateFlow("Idle")
+    private val _connectionState = MutableStateFlow("Off")
     val connectionState: StateFlow<String> = _connectionState.asStateFlow()
 
     private val _lastAlert = MutableStateFlow<LiquidationAlert?>(null)
@@ -77,9 +77,9 @@ object PulseRepository {
         val req = Request.Builder().url(url).get().build()
         httpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) {
-                throw IllegalStateException("Server HTTP ${resp.code}")
+                throw IllegalStateException("HTTP ${resp.code}")
             }
-            val body = resp.body?.string() ?: throw IllegalStateException("Empty response")
+            val body = resp.body?.string() ?: throw IllegalStateException("Empty body")
             updateSnapshot(PulseParsers.parseSnapshot(body))
         }
     }
@@ -99,7 +99,7 @@ object PulseRepository {
 
         httpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) {
-                throw IllegalStateException("Alert HTTP ${resp.code}")
+                throw IllegalStateException("HTTP ${resp.code}")
             }
             val body = resp.body?.string() ?: "{}"
             val alertJson = JSONObject(body).optJSONObject("alert")?.toString() ?: body
@@ -142,11 +142,7 @@ class LiqPulseMonitorService : Service() {
 
         val initialNotif = NotificationHelper.buildLiveProgressNotification(
             context = this,
-            title = "LiqPulse · Connecting to Railway Watcher…",
-            body = "Streaming live Kamino Lend, Jupiter Perps & CoinGecko risk",
-            progress = 50,
-            riskLevel = "WATCH",
-            rescueUrl = null
+            snapshot = PulseRepository.snapshot.value
         )
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -173,11 +169,11 @@ class LiqPulseMonitorService : Service() {
         threshold: Int
     ) {
         activeSource?.cancel()
-        PulseRepository.setConnectionState("Connecting…")
+        PulseRepository.setConnectionState("Syncing")
 
         val client = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(0, TimeUnit.MILLISECONDS) // infinite stream for SSE
+            .readTimeout(0, TimeUnit.MILLISECONDS)
             .retryOnConnectionFailure(true)
             .build()
         sseClient = client
@@ -197,7 +193,7 @@ class LiqPulseMonitorService : Service() {
             request,
             object : EventSourceListener() {
                 override fun onOpen(eventSource: EventSource, response: Response) {
-                    PulseRepository.setConnectionState("Live Push Active")
+                    PulseRepository.setConnectionState("Live")
                     PulseRepository.setError(null)
                 }
 
@@ -212,15 +208,10 @@ class LiqPulseMonitorService : Service() {
                             "snapshot" -> {
                                 val snap = PulseParsers.parseSnapshot(data)
                                 PulseRepository.updateSnapshot(snap)
-                                PulseRepository.setConnectionState("Live Push Active")
-                                val topRescue = snap.positions.firstOrNull()?.rescueUrl
+                                PulseRepository.setConnectionState("Live")
                                 val updatedNotif = NotificationHelper.buildLiveProgressNotification(
                                     context = this@LiqPulseMonitorService,
-                                    title = snap.notificationTitle,
-                                    body = snap.notificationBody,
-                                    progress = snap.overallProgress,
-                                    riskLevel = snap.overallRisk,
-                                    rescueUrl = topRescue
+                                    snapshot = snap
                                 )
                                 nm.notify(NotificationHelper.NOTIF_ID_LIVE_BAR, updatedNotif)
                             }
@@ -231,7 +222,7 @@ class LiqPulseMonitorService : Service() {
                             }
                         }
                     } catch (e: Exception) {
-                        PulseRepository.setError("Parse error: ${e.message}")
+                        PulseRepository.setError(e.message)
                     }
                 }
 
@@ -241,8 +232,7 @@ class LiqPulseMonitorService : Service() {
                     response: Response?
                 ) {
                     if (!running) return
-                    PulseRepository.setConnectionState("Reconnecting…")
-                    PulseRepository.setError(t?.message ?: "Stream error HTTP ${response?.code}")
+                    PulseRepository.setConnectionState("Retry")
                     serviceScope.launch {
                         delay(5000)
                         if (running) {
@@ -259,7 +249,7 @@ class LiqPulseMonitorService : Service() {
         activeSource?.cancel()
         activeSource = null
         PulseRepository.setMonitoring(false)
-        PulseRepository.setConnectionState("Paused")
+        PulseRepository.setConnectionState("Off")
     }
 
     override fun onDestroy() {

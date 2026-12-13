@@ -260,7 +260,7 @@ app.get("/api/alerts/recent", (_req, res) => {
   res.json({ alerts: recentAlerts });
 });
 
-// Clean built-in Railway Web Control Console for testing & judge demos
+// Clean OLED PushPal Web Console
 app.get("/", (_req, res) => {
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   res.send(`<!doctype html>
@@ -268,118 +268,114 @@ app.get("/", (_req, res) => {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>LiqPulse — Solana Seeker Push Watcher Console</title>
+  <title>PushPal</title>
   <style>
     :root { color-scheme: dark; }
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; background: #080A0F; color: #F1F5F9; }
-    .wrap { max-width: 980px; margin: 0 auto; padding: 28px 18px 60px; }
-    .top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; border-bottom: 1px solid #1D2432; padding-bottom: 16px; }
-    h1 { margin: 0; font-size: 20px; letter-spacing: -0.02em; }
-    .badge { font-family: ui-monospace, monospace; font-size: 12px; padding: 4px 10px; border-radius: 999px; background: rgba(16,185,129,0.12); color: #34D399; border: 1px solid rgba(16,185,129,0.3); }
-    .controls { display: flex; flex-wrap: wrap; gap: 10px; margin: 18px 0; }
-    input[type=text] { flex: 1; min-width: 260px; background: #0E1118; border: 1px solid #2B3548; color: #F1F5F9; border-radius: 8px; padding: 10px 12px; font-family: ui-monospace, monospace; font-size: 13px; }
-    button { background: #10B981; color: #04120B; border: 0; border-radius: 8px; padding: 10px 16px; font-weight: 600; font-size: 13px; cursor: pointer; }
-    button.sec { background: #141923; color: #F1F5F9; border: 1px solid #2B3548; }
-    button.danger { background: #F43F5E; color: #fff; }
-    .notif-preview { background: #0E1118; border: 1px solid #2B3548; border-radius: 14px; padding: 16px; margin-bottom: 18px; }
-    .notif-head { display: flex; justify-content: space-between; font-size: 12px; color: #8D9BB0; font-family: ui-monospace, monospace; margin-bottom: 8px; }
-    .bar-bg { height: 8px; background: #1D2432; border-radius: 999px; overflow: hidden; margin-top: 10px; }
-    .bar-fill { height: 100%; background: #10B981; transition: width .25s ease; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
-    .card { background: #0E1118; border: 1px solid #1D2432; border-radius: 12px; padding: 16px; }
-    .mono { font-family: ui-monospace, monospace; font-variant-numeric: tabular-nums; }
-    .row { display: flex; justify-content: space-between; font-size: 12.5px; margin-top: 7px; color: #94A3B8; }
-    .row b { color: #F1F5F9; }
-    .pill { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 999px; font-family: ui-monospace, monospace; }
-    .CRITICAL { background: rgba(244,63,94,.16); color: #FDA4AF; }
-    .WARNING { background: rgba(245,158,11,.16); color: #FCD34D; }
-    .WATCH { background: rgba(148,163,184,.16); color: #CBD5E1; }
-    .SAFE { background: rgba(16,185,129,.16); color: #6EE7B7; }
-    .toast { margin-top: 10px; font-size: 12px; color: #34D399; font-family: ui-monospace, monospace; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif; background: #000; color: #FAFAFA; }
+    .wrap { max-width: 680px; margin: 0 auto; padding: 32px 20px 80px; }
+    .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 36px; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 19px; letter-spacing: -0.02em; }
+    .dot { width: 7px; height: 7px; border-radius: 99px; background: #34D399; display: inline-block; }
+    .pill { font-family: ui-monospace, monospace; font-size: 12px; padding: 6px 12px; border-radius: 999px; background: #111114; color: #A1A1AA; display: inline-flex; align-items: center; gap: 7px; }
+    .hero { margin-bottom: 28px; }
+    .hero-num { font-size: 56px; font-weight: 700; letter-spacing: -0.04em; line-height: 1; font-variant-numeric: tabular-nums; }
+    .hero-sub { color: #71717A; font-size: 14px; font-family: ui-monospace, monospace; margin-top: 8px; }
+    .bar-bg { height: 6px; background: #232329; border-radius: 999px; overflow: hidden; margin-top: 14px; }
+    .bar-fill { height: 100%; border-radius: 999px; transition: width .25s ease; }
+    .controls { display: flex; gap: 10px; margin: 24px 0; }
+    input[type=text] { flex: 1; background: #111114; border: 0; color: #FAFAFA; border-radius: 999px; padding: 12px 18px; font-family: ui-monospace, monospace; font-size: 13px; outline: none; }
+    button { background: #FAFAFA; color: #09090B; border: 0; border-radius: 999px; padding: 12px 20px; font-weight: 600; font-size: 13.5px; cursor: pointer; }
+    button.sec { background: #1A1A1F; color: #FAFAFA; }
+    .list { display: flex; flex-direction: column; gap: 12px; }
+    .card { background: #111114; border-radius: 20px; padding: 18px 20px; }
+    .card-top { display: flex; justify-content: space-between; align-items: center; }
+    .card-title { font-weight: 600; font-size: 16px; letter-spacing: -0.02em; }
+    .card-meta { color: #71717A; font-size: 13px; margin-left: 8px; font-weight: 400; }
+    .card-pct { font-family: ui-monospace, monospace; font-weight: 600; font-size: 16px; font-variant-numeric: tabular-nums; }
+    .card-foot { display: flex; justify-content: space-between; margin-top: 12px; font-family: ui-monospace, monospace; font-size: 12px; color: #71717A; }
+    .card-foot a { color: #FAFAFA; text-decoration: none; font-weight: 500; }
+    .toast { font-family: ui-monospace, monospace; font-size: 12px; color: #34D399; margin-top: 10px; min-height: 16px; }
   </style>
 </head>
 <body>
   <div class="wrap">
     <div class="top">
-      <div>
-        <h1>LiqPulse · Solana Seeker Push Server</h1>
-        <div style="font-size:12.5px;color:#8D9BB0;margin-top:4px;">Live Kamino Lend &amp; Jupiter Perps watcher enriched with CoinGecko volatility &amp; whale dump telemetry</div>
+      <div class="brand">
+        <svg width="24" height="24" viewBox="0 0 48 48" fill="none"><path d="M14 24A10 10 0 0 1 24 14" stroke="#FAFAFA" stroke-opacity=".35" stroke-width="3.2" stroke-linecap="round"/><path d="M19 24A5 5 0 0 1 24 19" stroke="#FAFAFA" stroke-opacity=".75" stroke-width="3.2" stroke-linecap="round"/><circle cx="24" cy="24" r="4.5" fill="#FAFAFA"/><circle cx="33" cy="15" r="3" fill="#34D399"/></svg>
+        PushPal
       </div>
-      <span class="badge" id="status">SSE Connecting…</span>
+      <span class="pill"><span class="dot"></span><span id="status">Live</span></span>
     </div>
 
-    <div class="controls">
-      <input type="text" id="wallet" value="${DEFAULT_LIVE_WALLET}" placeholder="Paste any Solana wallet address" />
-      <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:#94A3B8;">
-        <input type="checkbox" id="demo" checked /> Include CoinGecko-Live Kamino Sim
-      </label>
-      <button onclick="connect()">Watch Wallet</button>
-      <button class="danger" onclick="sendTestAlert()">Push Critical Alert to Phone</button>
-    </div>
-
-    <div class="notif-preview">
-      <div class="notif-head">
-        <span>ANDROID NOTIFICATION BAR PREVIEW (LIVE SSE)</span>
-        <span id="updated">--</span>
+    <div class="hero">
+      <div style="display:flex;align-items:baseline;gap:10px;">
+        <span class="hero-num" id="heroPct">--%</span>
+        <span style="color:#71717A;font-size:15px;">to liq</span>
       </div>
-      <div style="font-weight:600;font-size:14.5px;" id="ntitle">Loading Solana positions…</div>
-      <div style="font-size:12.5px;color:#94A3B8;margin-top:4px;" id="nbody">Connecting to Kamino, Jupiter Perps &amp; CoinGecko API…</div>
-      <div class="bar-bg"><div class="bar-fill" id="nbar" style="width:50%"></div></div>
+      <div class="hero-sub" id="heroSub">Connecting…</div>
+      <div class="bar-bg"><div class="bar-fill" id="heroBar" style="width:0%"></div></div>
       <div class="toast" id="toast"></div>
     </div>
 
-    <div class="grid" id="positions"></div>
+    <div class="controls">
+      <input type="text" id="wallet" value="${DEFAULT_LIVE_WALLET}" placeholder="Solana wallet" />
+      <button onclick="connect()">Watch</button>
+      <button class="sec" onclick="sendTestAlert()">Test Push</button>
+    </div>
+
+    <div class="list" id="positions"></div>
   </div>
   <script>
     let es = null;
+    const rc = (r) => r === "CRITICAL" ? "#FB7185" : r === "WARNING" ? "#FBBF24" : "#34D399";
+    const fmt = (v) => v >= 1000 ? "$" + Math.round(v).toLocaleString() : v >= 1 ? "$" + v.toFixed(2) : "$" + v.toFixed(4);
     function connect() {
       if (es) es.close();
       const w = document.getElementById("wallet").value.trim();
-      const d = document.getElementById("demo").checked;
-      document.getElementById("status").textContent = "Connecting…";
-      es = new EventSource("/api/stream?wallet=" + encodeURIComponent(w) + "&demo=" + d + "&threshold=10");
+      es = new EventSource("/api/stream?wallet=" + encodeURIComponent(w) + "&demo=true&threshold=10");
       es.addEventListener("snapshot", (ev) => {
         const s = JSON.parse(ev.data);
-        document.getElementById("status").textContent = "LIVE · " + s.apiTier.toUpperCase() + " CoinGecko";
-        document.getElementById("updated").textContent = new Date(s.fetchedAt).toLocaleTimeString();
-        document.getElementById("ntitle").textContent = s.notificationTitle;
-        document.getElementById("nbody").textContent = s.notificationBody;
-        const bar = document.getElementById("nbar");
-        bar.style.width = s.overallProgress + "%";
-        bar.style.background = s.overallRisk === "CRITICAL" ? "#F43F5E" : s.overallRisk === "WARNING" ? "#F59E0B" : "#10B981";
+        const top = s.positions[0];
+        document.getElementById("status").textContent = "Live";
+        if (top) {
+          const c = rc(top.riskLevel);
+          const hp = document.getElementById("heroPct");
+          hp.textContent = top.distanceToLiqPct.toFixed(1) + "%";
+          hp.style.color = c;
+          document.getElementById("heroSub").textContent = top.marketSymbol + (top.protocol === "kamino" ? " / USDC" : "-PERP") + " · " + top.sigmaToLiq.toFixed(1) + "σ";
+          const hb = document.getElementById("heroBar");
+          hb.style.width = Math.max(3, top.progressScore) + "%";
+          hb.style.background = c;
+        }
         document.getElementById("positions").innerHTML = s.positions.map((p) => {
-          const col = p.riskLevel === "CRITICAL" ? "#F43F5E" : p.riskLevel === "WARNING" ? "#F59E0B" : "#10B981";
+          const c = rc(p.riskLevel);
+          const title = p.protocol === "kamino" ? p.collateralSymbol + " / USDC" : p.marketSymbol + "-PERP";
+          const meta = p.protocol === "kamino" ? "HF " + p.healthFactor.toFixed(2) : p.leverage.toFixed(1) + "× " + (p.side === "short" ? "Short" : "Long");
+          const proto = p.protocol === "kamino" ? "Kamino" : "Jupiter";
           return '<div class="card">' +
-            '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">' +
-              '<div style="font-weight:600;font-size:14px;">' + p.marketLabel + '</div>' +
-              '<span class="pill ' + p.riskLevel + '">' + p.riskLevel + '</span>' +
+            '<div class="card-top">' +
+              '<div><span class="card-title">' + title + '</span><span class="card-meta">' + meta + '</span></div>' +
+              '<div class="card-pct" style="color:' + c + '">' + p.distanceToLiqPct.toFixed(1) + '%</div>' +
             '</div>' +
-            '<div style="font-size:11.5px;color:#64748B;margin-top:2px;">' + p.protocolLabel + (p.isLiveOnchain ? ' · Mainnet On-Chain' : '') + '</div>' +
-            '<div class="bar-bg"><div class="bar-fill" style="width:' + p.progressScore + '%;background:' + col + '"></div></div>' +
-            '<div class="row mono"><span>Distance to Liq</span><b>' + p.distanceToLiqPct + '% (' + p.sigmaToLiq + 'σ)</b></div>' +
-            '<div class="row mono"><span>Mark → Liq Price</span><b>$' + p.markPriceUsd.toFixed(p.markPriceUsd >= 1 ? 2 : 4) + ' → $' + p.liquidationPriceUsd.toFixed(p.liquidationPriceUsd >= 1 ? 2 : 4) + '</b></div>' +
-            '<div class="row mono"><span>Size / Collateral</span><b>$' + Math.round(p.sizeUsd).toLocaleString() + ' / $' + Math.round(p.collateralUsd).toLocaleString() + '</b></div>' +
-            '<div class="row mono"><span>CoinGecko 24h Vol</span><b>' + (p.coingeckoRisk ? p.coingeckoRisk.realizedVol24hPct.toFixed(1) + '%' : '--') + '</b></div>' +
-            (p.coingeckoRisk && p.coingeckoRisk.whaleWarning ? '<div style="margin-top:8px;font-size:11.5px;color:#FCD34D;">⚠ ' + p.coingeckoRisk.whaleWarning + '</div>' : '') +
-            '<div style="margin-top:12px;"><a href="' + p.rescueUrl + '" target="_blank" style="color:#34D399;font-size:12px;text-decoration:none;font-weight:600;">' + p.rescueLabel + ' →</a></div>' +
+            '<div class="bar-bg" style="height:4px;margin-top:12px;"><div class="bar-fill" style="width:' + Math.max(3, p.progressScore) + '%;background:' + c + '"></div></div>' +
+            '<div class="card-foot"><span>' + fmt(p.markPriceUsd) + ' → ' + fmt(p.liquidationPriceUsd) + '</span><a href="' + p.rescueUrl + '" target="_blank">' + proto + ' · Rescue →</a></div>' +
           '</div>';
         }).join("");
       });
       es.addEventListener("alert", (ev) => {
         const a = JSON.parse(ev.data);
-        document.getElementById("toast").textContent = "PUSH SENT: " + a.title + " — " + a.body;
+        document.getElementById("toast").textContent = "Push sent · " + a.marketLabel;
       });
     }
     async function sendTestAlert() {
       const w = document.getElementById("wallet").value.trim();
-      const d = document.getElementById("demo").checked;
       const r = await fetch("/api/alerts/test", {
         method: "POST",
         headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({ wallet: w, demo: d })
+        body: JSON.stringify({ wallet: w, demo: true })
       }).then(x => x.json());
-      document.getElementById("toast").textContent = "Dispatched to " + r.deliveredToSseClients + " connected Seeker device(s) · " + r.alert.title;
+      document.getElementById("toast").textContent = "Dispatched to " + r.deliveredToSseClients + " device(s)";
     }
     connect();
   </script>
