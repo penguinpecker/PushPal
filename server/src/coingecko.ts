@@ -122,6 +122,7 @@ export async function fetchTokenRiskFromCoinGecko(
   let realizedVol24hPct = 6.5; // fallback crypto daily vol %
   let anomalousTradesCount = 0;
   let largestSellTvlPct = 0;
+  let sparkline: number[] = [];
 
   try {
     const poolsPath = `/onchain/networks/solana/tokens/${encodeURIComponent(mint)}/pools?page=1`;
@@ -187,6 +188,7 @@ export async function fetchTokenRiskFromCoinGecko(
         .sort((a, b) => a.t - b.t);
 
       if (rows.length >= 4) {
+        sparkline = rows.slice(-24).map((x) => x.c);
         const rets: number[] = [];
         for (let i = 1; i < rows.length; i++) {
           rets.push(Math.log(rows[i].c / rows[i - 1].c));
@@ -237,6 +239,7 @@ export async function fetchTokenRiskFromCoinGecko(
       poolAddress,
       poolReserveUsd,
       whaleWarning,
+      sparkline,
     },
     endpoints,
   };

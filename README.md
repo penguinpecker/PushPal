@@ -1,3 +1,7 @@
+<p align="left">
+  <img src="docs/pushpal-icon.png" alt="PushPal Icon" width="72" />
+</p>
+
 # PushPal
 
 **Sleep without getting liquidated on Solana.**

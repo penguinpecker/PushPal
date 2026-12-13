@@ -9,7 +9,8 @@ data class CoinGeckoRisk(
     val realizedVol24hPct: Double,
     val anomalousTradesCount: Int,
     val largestSellTvlPct: Double,
-    val whaleWarning: String?
+    val whaleWarning: String?,
+    val sparkline: List<Double> = emptyList()
 )
 
 data class MonitoredPosition(
@@ -74,6 +75,14 @@ object PulseParsers {
                 val cgObj = p.optJSONObject("coingeckoRisk")
                 val cgRisk = if (cgObj != null) {
                     val warn = cgObj.optString("whaleWarning", "").takeIf { it.isNotBlank() && it != "null" }
+                    val sparkArr = cgObj.optJSONArray("sparkline")
+                    val spark = mutableListOf<Double>()
+                    if (sparkArr != null) {
+                        for (j in 0 until sparkArr.length()) {
+                            val v = sparkArr.optDouble(j, Double.NaN)
+                            if (!v.isNaN() && v > 0) spark.add(v)
+                        }
+                    }
                     CoinGeckoRisk(
                         symbol = cgObj.optString("symbol", ""),
                         priceUsd = cgObj.optDouble("priceUsd", 0.0),
@@ -81,7 +90,8 @@ object PulseParsers {
                         realizedVol24hPct = cgObj.optDouble("realizedVol24hPct", 0.0),
                         anomalousTradesCount = cgObj.optInt("anomalousTradesCount", 0),
                         largestSellTvlPct = cgObj.optDouble("largestSellTvlPct", 0.0),
-                        whaleWarning = warn
+                        whaleWarning = warn,
+                        sparkline = spark
                     )
                 } else null
 

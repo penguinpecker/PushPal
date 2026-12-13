@@ -13,6 +13,7 @@ export interface CoinGeckoTokenRisk {
   poolAddress: string | null;
   poolReserveUsd: number;
   whaleWarning: string | null;
+  sparkline: number[];
 }
 
 export interface MonitoredPosition {

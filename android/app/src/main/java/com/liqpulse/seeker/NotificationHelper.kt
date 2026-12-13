@@ -103,6 +103,7 @@ object NotificationHelper {
             .setOnlyAlertOnce(true)
             .setContentIntent(openAppIntent)
             .setProgress(100, progress.coerceIn(0, 100), false)
+            .setGroup("pushpal_live_bar_group")
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
 
         if (top != null && top.rescueUrl.isNotBlank()) {
@@ -153,6 +154,7 @@ object NotificationHelper {
             .setColor(riskColorInt(alert.severity))
             .setAutoCancel(true)
             .setProgress(100, alert.progressScore.coerceIn(0, 100), false)
+            .setGroup("pushpal_alerts_group")
             .setContentIntent(openAppIntent)
             .addAction(0, "Rescue", rescuePending)
             .build()

@@ -15,8 +15,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -24,7 +27,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -35,11 +38,17 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -49,53 +58,76 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
-// True OLED monochrome palette + muted semantic risk signals
-private val BgOled = Color(0xFF000000)
-private val SurfaceCard = Color(0xFF111114)
-private val SurfaceElevated = Color(0xFF1A1A1F)
-private val TrackDark = Color(0xFF232329)
-private val TextPrimary = Color(0xFFFAFAFA)
-private val TextMuted = Color(0xFF71717A)
-private val TextSubtle = Color(0xFFA1A1AA)
+// Studio OLED Carbon Palette (matched to PushPal Brand Kit)
+private val BgCanvas = Color(0xFF050507)
+private val SurfaceCard = Color(0xFF0E1014)
+private val SurfaceDock = Color(0xFF111318)
+private val SurfacePill = Color(0xFF1A1D24)
+private val Hairline = Color(0xFF1F222B)
+private val HairlineStrong = Color(0xFF2B2F3B)
+private val TextPrimary = Color(0xFFF5F5F7)
+private val TextSecondary = Color(0xFF8A8F9E)
+private val TextMuted = Color(0xFF5A5F6E)
 
-private val SignalSafe = Color(0xFF34D399)
-private val SignalWarn = Color(0xFFFBBF24)
-private val SignalCrit = Color(0xFFFB7185)
+private val AccentCoral = Color(0xFFFF4D4F)
+private val AccentAmber = Color(0xFFF5B731)
+private val AccentEmerald = Color(0xFF2ED573)
 
 private const val DEFAULT_WALLET = "AYWAcsgdAfxgEq9T3UYdk3hssyFC8KfHwWm1PS9geFg6"
+
+private val DisplayFont = FontFamily(
+    Font(R.font.jakarta_regular, FontWeight.Normal),
+    Font(R.font.jakarta_medium, FontWeight.Medium),
+    Font(R.font.jakarta_semibold, FontWeight.SemiBold),
+    Font(R.font.jakarta_bold, FontWeight.Bold)
+)
+
+private val MonoFont = FontFamily(
+    Font(R.font.jbmono_medium, FontWeight.Medium),
+    Font(R.font.jbmono_semibold, FontWeight.SemiBold)
+)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.BLACK),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.BLACK)
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.parseColor("#050507")),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.parseColor("#050507"))
         )
         NotificationHelper.ensureChannels(this)
         setContent {
+            val typography = Typography(
+                bodyLarge = TextStyle(fontFamily = DisplayFont),
+                bodyMedium = TextStyle(fontFamily = DisplayFont),
+                labelLarge = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.SemiBold)
+            )
             MaterialTheme(
                 colorScheme = darkColorScheme(
-                    background = BgOled,
+                    background = BgCanvas,
                     surface = SurfaceCard,
                     primary = TextPrimary,
-                    onPrimary = Color(0xFF09090B),
+                    onPrimary = Color(0xFF090A0D),
                     onBackground = TextPrimary,
                     onSurface = TextPrimary
-                )
+                ),
+                typography = typography
             ) {
-                PushPalScreen()
+                PushPalApp()
             }
         }
     }
 }
 
 private fun riskColor(risk: String): Color = when (risk) {
-    "CRITICAL" -> SignalCrit
-    "WARNING" -> SignalWarn
-    "WATCH" -> TextSubtle
-    else -> SignalSafe
+    "CRITICAL" -> AccentCoral
+    "WARNING" -> AccentAmber
+    "WATCH" -> TextPrimary
+    else -> AccentEmerald
 }
 
 private fun formatUsd(v: Double): String {
@@ -109,66 +141,25 @@ private fun formatUsd(v: Double): String {
     }
 }
 
+private fun shortMarketTitle(pos: MonitoredPosition): String = when (pos.protocol) {
+    "kamino" -> "${pos.collateralSymbol} / USDC"
+    else -> "${pos.marketSymbol}-PERP"
+}
+
+private fun shortMarketSubtitle(pos: MonitoredPosition): String = when (pos.protocol) {
+    "kamino" -> "${pos.collateralSymbol} / USDC · HF ${"%.2f".format(pos.healthFactor)}"
+    else -> "${pos.marketSymbol}-PERP · ${"%.1f".format(pos.leverage)}×"
+}
+
 private fun shortProtocol(protocol: String): String = when (protocol) {
     "kamino" -> "Kamino"
     "jupiter-perps" -> "Jupiter"
     else -> "Solana"
 }
 
-private fun shortMarketTitle(pos: MonitoredPosition): String = when (pos.protocol) {
-    "kamino" -> "${pos.collateralSymbol} / USDC"
-    else -> "${pos.marketSymbol}-PERP"
-}
-
-private fun shortMarketMeta(pos: MonitoredPosition): String = when (pos.protocol) {
-    "kamino" -> "HF ${"%.2f".format(pos.healthFactor)}"
-    else -> "${"%.1f".format(pos.leverage)}× ${if (pos.side == "short") "Short" else "Long"}"
-}
-
-@Composable
-private fun PushPalMark(modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier.size(26.dp)) {
-        val w = size.width
-        val h = size.height
-        val strokeW = w * 0.11f
-        // Outer arc
-        drawArc(
-            color = TextPrimary.copy(alpha = 0.32f),
-            startAngle = 180f,
-            sweepAngle = 90f,
-            useCenter = false,
-            topLeft = Offset(w * 0.14f, h * 0.14f),
-            size = Size(w * 0.72f, h * 0.72f),
-            style = Stroke(width = strokeW, cap = StrokeCap.Round)
-        )
-        // Inner arc
-        drawArc(
-            color = TextPrimary.copy(alpha = 0.72f),
-            startAngle = 180f,
-            sweepAngle = 90f,
-            useCenter = false,
-            topLeft = Offset(w * 0.30f, h * 0.30f),
-            size = Size(w * 0.40f, h * 0.40f),
-            style = Stroke(width = strokeW, cap = StrokeCap.Round)
-        )
-        // Core beacon dot
-        drawCircle(
-            color = TextPrimary,
-            radius = w * 0.14f,
-            center = Offset(w * 0.50f, h * 0.50f)
-        )
-        // Live mint dot
-        drawCircle(
-            color = SignalSafe,
-            radius = w * 0.10f,
-            center = Offset(w * 0.80f, h * 0.22f)
-        )
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PushPalScreen() {
+fun PushPalApp() {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -183,12 +174,12 @@ fun PushPalScreen() {
 
     var showSettings by remember { mutableStateOf(false) }
     var selectedPosition by remember { mutableStateOf<MonitoredPosition?>(null) }
-    var bannerFeedback by remember { mutableStateOf<String?>(null) }
+    var feedbackPill by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(bannerFeedback) {
-        if (bannerFeedback != null) {
-            delay(2600)
-            bannerFeedback = null
+    LaunchedEffect(feedbackPill) {
+        if (feedbackPill != null) {
+            delay(2200)
+            feedbackPill = null
         }
     }
 
@@ -206,7 +197,7 @@ fun PushPalScreen() {
     val notifPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) launchMonitor() else bannerFeedback = "Notifications blocked"
+        if (granted) launchMonitor() else feedbackPill = "Allow notifications"
     }
 
     fun toggleLiveBar() {
@@ -236,25 +227,17 @@ fun PushPalScreen() {
                     PulseRepository.fetchSnapshotOnce(serverUrl, wallet, includeDemo)
                 }
             } catch (_: Exception) {
-                bannerFeedback = "Sync failed"
+                feedbackPill = "Offline"
             }
         }
     }
 
     val topPos = snapshot?.positions?.firstOrNull()
-    val heroProgress by animateFloatAsState(
-        targetValue = ((snapshot?.overallProgress ?: 0) / 100f).coerceIn(0f, 1f),
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "heroProgress"
-    )
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(BgOled)
+            .background(BgCanvas)
     ) {
         LazyColumn(
             modifier = Modifier
@@ -263,12 +246,12 @@ fun PushPalScreen() {
             contentPadding = PaddingValues(
                 start = 20.dp,
                 end = 20.dp,
-                top = 14.dp,
-                bottom = 128.dp
+                top = 12.dp,
+                bottom = 124.dp
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // 1. Minimal Single-Line Header
+            // 1. Minimal Studio Header
             item {
                 Row(
                     modifier = Modifier
@@ -281,157 +264,107 @@ fun PushPalScreen() {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        PushPalMark()
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_pushpal_brand),
+                            contentDescription = "PushPal",
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                        )
                         Text(
-                            text = "PushPal",
-                            fontSize = 20.sp,
+                            text = "PUSHPAL",
+                            fontFamily = DisplayFont,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
-                            letterSpacing = (-0.4).sp,
-                            color = TextPrimary
+                            letterSpacing = 1.6.sp,
+                            color = TextSecondary
                         )
                     }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        // Compact Wallet Pill -> opens Settings Sheet
+                        // Crisp LIVE status pill
                         Surface(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .clickable { showSettings = true },
-                            color = SurfaceCard,
-                            shape = CircleShape
+                                .clickable { toggleLiveBar() },
+                            color = if (isMonitoring) AccentEmerald.copy(alpha = 0.14f) else SurfaceCard,
+                            shape = CircleShape,
+                            border = BorderStroke(
+                                0.6.dp,
+                                if (isMonitoring) AccentEmerald.copy(alpha = 0.35f) else Hairline
+                            )
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
                                         .size(6.dp)
                                         .clip(CircleShape)
-                                        .background(if (isMonitoring) SignalSafe else TextMuted)
+                                        .background(if (isMonitoring) AccentEmerald else TextMuted)
                                 )
                                 Text(
-                                    text = "${wallet.take(4)}…${wallet.takeLast(4)}",
-                                    fontSize = 12.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = TextSubtle
+                                    text = if (isMonitoring) "LIVE" else "IDLE",
+                                    fontFamily = MonoFont,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = 0.8.sp,
+                                    color = if (isMonitoring) AccentEmerald else TextSecondary
                                 )
                             }
                         }
 
-                        Surface(
+                        // Settings trigger
+                        Box(
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(32.dp)
                                 .clip(CircleShape)
+                                .background(SurfaceCard)
+                                .border(0.6.dp, Hairline, CircleShape)
                                 .clickable { showSettings = true },
-                            color = SurfaceCard,
-                            shape = CircleShape
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Tune,
-                                    contentDescription = "Settings",
-                                    tint = TextSubtle,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = "Settings",
+                                tint = TextSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
                         }
                     }
                 }
             }
 
-            // 2. Hero Focal Metric (Zero Card Chrome — Pure Typography & Gauge)
+            // 2. Hero 240° Calibrated Liquidation Horizon Gauge
             item {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 20.dp, bottom = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(top = 6.dp, bottom = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    if (topPos != null) {
-                        val accent = riskColor(topPos.riskLevel)
-                        Row(
-                            verticalAlignment = Alignment.Bottom,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text(
-                                text = "${"%.1f".format(topPos.distanceToLiqPct)}%",
-                                fontSize = 54.sp,
-                                lineHeight = 56.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = (-2.0).sp,
-                                color = accent
-                            )
-                            Text(
-                                text = "to liq",
-                                fontSize = 16.sp,
-                                color = TextMuted,
-                                modifier = Modifier.padding(bottom = 10.dp)
-                            )
-                        }
+                    LiquidationHorizonGauge(pos = topPos)
 
-                        Text(
-                            text = "${shortMarketTitle(topPos)} · ${shortMarketMeta(topPos)} · ${"%.1f".format(topPos.sigmaToLiq)}σ",
-                            fontSize = 14.sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = TextSubtle
-                        )
-
+                    feedbackPill?.let { msg ->
                         Spacer(modifier = Modifier.height(4.dp))
-
-                        // Crisp health bar
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(CircleShape)
-                                .background(TrackDark)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxHeight()
-                                    .fillMaxWidth(heroProgress.coerceAtLeast(0.03f))
-                                    .clip(CircleShape)
-                                    .background(accent)
-                            )
-                        }
-                    } else {
-                        // Clean minimal loading skeleton
-                        Box(
-                            modifier = Modifier
-                                .width(140.dp)
-                                .height(48.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(SurfaceCard)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(CircleShape)
-                                .background(TrackDark)
-                        )
-                    }
-
-                    bannerFeedback?.let { msg ->
                         Text(
                             text = msg,
-                            fontSize = 12.sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = SignalSafe,
-                            modifier = Modifier.padding(top = 2.dp)
+                            fontFamily = MonoFont,
+                            fontSize = 11.sp,
+                            color = AccentEmerald
                         )
                     }
                 }
             }
 
-            // 3. Clean Borderless Position Rows (Tap for Details & Rescue)
+            // 3. Single-Row Position Cards with Live CoinGecko Sparkline + Liq Cliff Line
             items(snapshot?.positions ?: emptyList(), key = { it.id }) { pos ->
-                CleanPositionRow(
+                InstrumentPositionCard(
                     pos = pos,
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -441,89 +374,91 @@ fun PushPalScreen() {
             }
         }
 
-        // 4. Floating Thumb-Zone Action Dock with soft OLED edge fade
+        // 4. Floating Centered Capsule Dock
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            BgOled.copy(alpha = 0.92f),
-                            BgOled
-                        )
+                        listOf(Color.Transparent, BgCanvas.copy(alpha = 0.9f), BgCanvas)
                     )
                 )
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 16.dp)
+                .padding(bottom = 18.dp, top = 12.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Surface(
+                shape = CircleShape,
+                color = SurfaceDock,
+                border = BorderStroke(0.8.dp, HairlineStrong)
             ) {
-                Button(
-                    onClick = { toggleLiveBar() },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(54.dp),
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isMonitoring) SurfaceElevated else TextPrimary,
-                        contentColor = if (isMonitoring) TextPrimary else Color(0xFF09090B)
-                    ),
-                    elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp)
+                Row(
+                    modifier = Modifier.padding(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (isMonitoring) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(SignalSafe)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
+                    // Left capsule toggle: Live Bar
+                    Surface(
+                        modifier = Modifier
+                            .height(44.dp)
+                            .clip(CircleShape)
+                            .clickable { toggleLiveBar() },
+                        shape = CircleShape,
+                        color = if (isMonitoring) SurfacePill else TextPrimary
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 20.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isMonitoring) AccentEmerald else Color(0xFF090A0D))
+                            )
+                            Text(
+                                text = "Live Bar",
+                                fontFamily = DisplayFont,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isMonitoring) TextPrimary else Color(0xFF090A0D)
+                            )
+                        }
                     }
-                    Text(
-                        text = if (isMonitoring) "Live Bar On" else "Start Live Bar",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = (-0.2).sp
-                    )
-                }
 
-                Surface(
-                    modifier = Modifier
-                        .size(54.dp)
-                        .clip(CircleShape)
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            scope.launch {
-                                try {
-                                    val alert = withContext(Dispatchers.IO) {
-                                        PulseRepository.triggerServerTestAlert(
-                                            serverUrl,
-                                            wallet,
-                                            includeDemo
-                                        )
+                    // Right bell action: Test Alert
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                scope.launch {
+                                    try {
+                                        val alert = withContext(Dispatchers.IO) {
+                                            PulseRepository.triggerServerTestAlert(
+                                                serverUrl,
+                                                wallet,
+                                                includeDemo
+                                            )
+                                        }
+                                        if (!isMonitoring) {
+                                            NotificationHelper.showCriticalAlert(context, alert)
+                                        }
+                                        feedbackPill = "Alert pushed"
+                                    } catch (_: Exception) {
+                                        feedbackPill = "Alert error"
                                     }
-                                    if (!isMonitoring) {
-                                        NotificationHelper.showCriticalAlert(context, alert)
-                                    }
-                                    bannerFeedback = "Alert sent"
-                                } catch (_: Exception) {
-                                    bannerFeedback = "Alert failed"
                                 }
-                            }
-                        },
-                    color = SurfaceElevated,
-                    shape = CircleShape
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
                         Icon(
-                            imageVector = Icons.Rounded.NotificationsActive,
+                            imageVector = Icons.Outlined.Notifications,
                             contentDescription = "Test Alert",
-                            tint = TextPrimary,
+                            tint = TextSecondary,
                             modifier = Modifier.size(21.dp)
                         )
                     }
@@ -532,14 +467,14 @@ fun PushPalScreen() {
         }
     }
 
-    // Progressive Disclosure Sheet 1: Position Detail & 1-Tap Rescue
+    // Bottom Sheet 1: Position Detail + Full Sparkline Chart + 1-Tap Rescue
     selectedPosition?.let { pos ->
         ModalBottomSheet(
             onDismissRequest = { selectedPosition = null },
             containerColor = SurfaceCard,
-            dragHandle = { BottomSheetDefaults.DragHandle(color = TrackDark) }
+            dragHandle = { BottomSheetDefaults.DragHandle(color = HairlineStrong) }
         ) {
-            PositionDetailSheet(
+            PositionRescueSheet(
                 pos = pos,
                 onRescue = {
                     selectedPosition = null
@@ -549,12 +484,12 @@ fun PushPalScreen() {
         }
     }
 
-    // Progressive Disclosure Sheet 2: Wallet, Threshold & Server Settings
+    // Bottom Sheet 2: Settings
     if (showSettings) {
         ModalBottomSheet(
             onDismissRequest = { showSettings = false },
             containerColor = SurfaceCard,
-            dragHandle = { BottomSheetDefaults.DragHandle(color = TrackDark) }
+            dragHandle = { BottomSheetDefaults.DragHandle(color = HairlineStrong) }
         ) {
             SettingsSheet(
                 wallet = wallet,
@@ -573,9 +508,9 @@ fun PushPalScreen() {
                             }
                             if (isMonitoring) launchMonitor()
                             showSettings = false
-                            bannerFeedback = "Synced"
+                            feedbackPill = "Synced"
                         } catch (_: Exception) {
-                            bannerFeedback = "Connection error"
+                            feedbackPill = "Sync error"
                         }
                     }
                 }
@@ -584,105 +519,371 @@ fun PushPalScreen() {
     }
 }
 
+/**
+ * 240-degree precision radial horizon gauge inspired by Whoop & Flighty.
+ * Sweep reflects live liquidation tension (higher sweep = closer to liquidation).
+ */
 @Composable
-private fun CleanPositionRow(
-    pos: MonitoredPosition,
-    onClick: () -> Unit
-) {
-    val accent = riskColor(pos.riskLevel)
-    val animatedFill by animateFloatAsState(
-        targetValue = (pos.progressScore / 100f).coerceIn(0.03f, 1f),
+private fun LiquidationHorizonGauge(pos: MonitoredPosition?) {
+    // Convert safety progress (0=liquidated, 100=safe) to risk tension sweep (0.12..0.92)
+    val targetTension = if (pos != null) {
+        (1f - (pos.progressScore / 100f)).coerceIn(0.10f, 0.90f)
+    } else {
+        0.25f
+    }
+
+    val animatedTension by animateFloatAsState(
+        targetValue = targetTension,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumLow
+            stiffness = Spring.StiffnessLow
         ),
-        label = "rowFill"
+        label = "gaugeSweep"
     )
 
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .clickable(onClick = onClick),
-        color = SurfaceCard,
-        shape = RoundedCornerShape(20.dp)
+    val accent = if (pos != null) riskColor(pos.riskLevel) else TextMuted
+
+    Box(
+        modifier = Modifier.size(286.dp),
+        contentAlignment = Alignment.Center
     ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val center = Offset(size.width / 2f, size.height / 2f)
+            val outerTickRadius = size.minDimension * 0.485f
+            val arcRadius = size.minDimension * 0.395f
+            val strokePx = 11.dp.toPx()
+
+            val startAngle = 150f
+            val totalSweep = 240f
+            val tickCount = 60
+
+            // Precision calibrated outer dial ticks
+            for (i in 0..tickCount) {
+                val frac = i / tickCount.toFloat()
+                val angleDeg = startAngle + frac * totalSweep
+                val rad = angleDeg * (PI / 180.0)
+                val isMajor = i % 10 == 0
+                val innerR = outerTickRadius - if (isMajor) 12.dp.toPx() else 6.dp.toPx()
+                val p1 = Offset(
+                    center.x + (innerR * cos(rad)).toFloat(),
+                    center.y + (innerR * sin(rad)).toFloat()
+                )
+                val p2 = Offset(
+                    center.x + (outerTickRadius * cos(rad)).toFloat(),
+                    center.y + (outerTickRadius * sin(rad)).toFloat()
+                )
+                drawLine(
+                    color = if (isMajor) Color(0xFF4A4F5E) else Color(0xFF232630),
+                    start = p1,
+                    end = p2,
+                    strokeWidth = if (isMajor) 1.6.dp.toPx() else 1.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+
+            val arcTopLeft = Offset(center.x - arcRadius, center.y - arcRadius)
+            val arcSize = Size(arcRadius * 2f, arcRadius * 2f)
+
+            // Base arc track
+            drawArc(
+                color = Color(0xFF1A1D25),
+                startAngle = startAngle,
+                sweepAngle = totalSweep,
+                useCenter = false,
+                topLeft = arcTopLeft,
+                size = arcSize,
+                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+            )
+
+            // Subtle ambient glow under active arc
+            val activeSweep = totalSweep * animatedTension
+            drawArc(
+                color = accent.copy(alpha = 0.22f),
+                startAngle = startAngle,
+                sweepAngle = activeSweep,
+                useCenter = false,
+                topLeft = arcTopLeft,
+                size = arcSize,
+                style = Stroke(width = strokePx * 1.9f, cap = StrokeCap.Round)
+            )
+
+            // Active luminous horizon arc
+            drawArc(
+                color = accent,
+                startAngle = startAngle,
+                sweepAngle = activeSweep,
+                useCenter = false,
+                topLeft = arcTopLeft,
+                size = arcSize,
+                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+            )
+        }
+
+        // Center hero figure + minimal identifier
         Column(
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = shortMarketTitle(pos),
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = (-0.3).sp,
-                        color = TextPrimary
-                    )
-                    Text(
-                        text = shortMarketMeta(pos),
-                        fontSize = 13.sp,
-                        color = TextMuted
-                    )
-                }
+            Text(
+                text = if (pos != null) "${"%.1f".format(pos.distanceToLiqPct)}%" else "--%",
+                fontFamily = DisplayFont,
+                fontSize = 54.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-2.2).sp,
+                color = if (pos != null) accent else TextMuted
+            )
+            Text(
+                text = if (pos != null) shortMarketSubtitle(pos) else "Syncing",
+                fontFamily = MonoFont,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = TextSecondary
+            )
+        }
 
+        // Horizon endpoints "-" and "+"
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .width(168.dp)
+                .padding(bottom = 18.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text("−", fontFamily = MonoFont, fontSize = 15.sp, color = TextMuted)
+            Text("+", fontFamily = MonoFont, fontSize = 15.sp, color = TextMuted)
+        }
+    }
+}
+
+/**
+ * Custom crisp monochrome token emblem matching PushPal's hardware-instrument aesthetic.
+ */
+@Composable
+private fun TokenEmblem(symbol: String, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .background(Color(0xFF151820))
+            .border(0.7.dp, Color(0xFF242834), CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        when (symbol.uppercase()) {
+            "BTC", "WBTC" -> {
                 Text(
-                    text = "${"%.1f".format(pos.distanceToLiqPct)}%",
+                    text = "₿",
+                    fontFamily = DisplayFont,
                     fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+            }
+            "SOL", "MSOL", "JITOSOL" -> {
+                Canvas(modifier = Modifier.size(16.dp)) {
+                    val w = size.width
+                    val h = size.height
+                    val barH = h * 0.16f
+                    val skew = w * 0.16f
+                    for (idx in 0..2) {
+                        val y = h * (0.18f + idx * 0.28f)
+                        val p = Path().apply {
+                            if (idx % 2 == 0) {
+                                moveTo(skew, y)
+                                lineTo(w, y)
+                                lineTo(w - skew, y + barH)
+                                lineTo(0f, y + barH)
+                            } else {
+                                moveTo(0f, y)
+                                lineTo(w - skew, y)
+                                lineTo(w, y + barH)
+                                lineTo(skew, y + barH)
+                            }
+                            close()
+                        }
+                        drawPath(p, color = TextPrimary)
+                    }
+                }
+            }
+            "JUP" -> {
+                Canvas(modifier = Modifier.size(18.dp)) {
+                    val w = size.width
+                    val h = size.height
+                    val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
+                    for (i in 0..2) {
+                        val yOff = h * (0.24f + i * 0.24f)
+                        val p = Path().apply {
+                            moveTo(w * 0.12f, yOff + h * 0.08f)
+                            quadraticTo(w * 0.5f, yOff - h * 0.12f, w * 0.88f, yOff + h * 0.08f)
+                        }
+                        drawPath(p, color = TextPrimary.copy(alpha = 1f - i * 0.2f), style = stroke)
+                    }
+                }
+            }
+            else -> {
+                Text(
+                    text = symbol.take(2).uppercase(),
+                    fontFamily = MonoFont,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
-                    fontFamily = FontFamily.Monospace,
-                    color = accent
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(TrackDark)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .fillMaxWidth(animatedFill)
-                        .clip(CircleShape)
-                        .background(accent)
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "${formatUsd(pos.markPriceUsd)} → ${formatUsd(pos.liquidationPriceUsd)}",
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = TextMuted
-                )
-                Text(
-                    text = "${shortProtocol(pos.protocol)} · ${"%.1f".format(pos.sigmaToLiq)}σ",
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = TextMuted
+                    color = TextPrimary
                 )
             }
         }
     }
 }
 
+/**
+ * Live CoinGecko 24h OHLCV sparkline with a horizontal dashed Liquidation Cliff line.
+ */
 @Composable
-private fun PositionDetailSheet(
+private fun LiquidationSparkline(
+    points: List<Double>,
+    markPrice: Double,
+    liqPrice: Double,
+    isCritical: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val data = if (points.size >= 4) {
+            points
+        } else {
+            // Deterministic micro-curve anchored to real markPrice if OHLCV unavailable
+            val base = if (markPrice > 0) markPrice else 100.0
+            listOf(
+                base * 0.992,
+                base * 0.996,
+                base * 0.991,
+                base * 1.003,
+                base * 1.001,
+                base
+            )
+        }
+
+        val allValues = if (liqPrice > 0) data + liqPrice else data
+        val rawMin = allValues.minOrNull() ?: 0.0
+        val rawMax = allValues.maxOrNull() ?: 1.0
+        val pad = ((rawMax - rawMin).coerceAtLeast(rawMax * 0.008)) * 0.18
+        val minV = rawMin - pad
+        val maxV = rawMax + pad
+        val span = (maxV - minV).coerceAtLeast(1e-9)
+
+        fun yFor(v: Double): Float {
+            val norm = ((v - minV) / span).toFloat().coerceIn(0f, 1f)
+            return size.height * (1f - norm)
+        }
+
+        // Dashed horizontal Liquidation Cliff line
+        if (liqPrice > 0) {
+            val liqY = yFor(liqPrice)
+            drawLine(
+                color = if (isCritical) AccentCoral.copy(alpha = 0.72f) else TextMuted.copy(alpha = 0.65f),
+                start = Offset(0f, liqY),
+                end = Offset(size.width, liqY),
+                strokeWidth = 1.dp.toPx(),
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f), 0f)
+            )
+        }
+
+        // Smooth CoinGecko price trajectory
+        val path = Path()
+        val stepX = size.width / (data.size - 1).coerceAtLeast(1)
+        data.forEachIndexed { idx, value ->
+            val x = idx * stepX
+            val y = yFor(value)
+            if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+
+        drawPath(
+            path = path,
+            color = Color(0xFFB4B9C6),
+            style = Stroke(
+                width = 1.5.dp.toPx(),
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round
+            )
+        )
+
+        // Live mark endpoint dot
+        val lastX = (data.size - 1) * stepX
+        val lastY = yFor(data.last())
+        drawCircle(
+            color = if (isCritical) AccentCoral else TextPrimary,
+            radius = 2.4.dp.toPx(),
+            center = Offset(lastX, lastY)
+        )
+    }
+}
+
+@Composable
+private fun InstrumentPositionCard(
+    pos: MonitoredPosition,
+    onClick: () -> Unit
+) {
+    val isCrit = pos.riskLevel == "CRITICAL"
+    val pctColor = when (pos.riskLevel) {
+        "CRITICAL" -> AccentCoral
+        "WARNING" -> TextPrimary
+        else -> TextSecondary
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick),
+        color = SurfaceCard,
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(0.6.dp, Hairline)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 15.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.weight(1.15f)
+            ) {
+                TokenEmblem(symbol = pos.marketSymbol)
+                Text(
+                    text = shortMarketTitle(pos),
+                    fontFamily = DisplayFont,
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.2).sp,
+                    color = TextPrimary,
+                    maxLines = 1
+                )
+            }
+
+            LiquidationSparkline(
+                points = pos.coingeckoRisk?.sparkline ?: emptyList(),
+                markPrice = pos.markPriceUsd,
+                liqPrice = pos.liquidationPriceUsd,
+                isCritical = isCrit,
+                modifier = Modifier
+                    .weight(0.9f)
+                    .height(26.dp)
+                    .padding(horizontal = 8.dp)
+            )
+
+            Text(
+                text = "${"%.1f".format(pos.distanceToLiqPct)}%",
+                fontFamily = MonoFont,
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = pctColor,
+                modifier = Modifier.padding(start = 6.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun PositionRescueSheet(
     pos: MonitoredPosition,
     onRescue: () -> Unit
 ) {
@@ -693,82 +894,108 @@ private fun PositionDetailSheet(
             .navigationBarsPadding()
             .padding(horizontal = 24.dp)
             .padding(bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
-                Text(
-                    text = shortMarketTitle(pos),
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.4).sp,
-                    color = TextPrimary
-                )
-                Text(
-                    text = "${shortProtocol(pos.protocol)} · ${shortMarketMeta(pos)}",
-                    fontSize = 13.sp,
-                    color = TextMuted
-                )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                TokenEmblem(symbol = pos.marketSymbol, modifier = Modifier.size(38.dp))
+                Column {
+                    Text(
+                        text = shortMarketTitle(pos),
+                        fontFamily = DisplayFont,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = "${shortProtocol(pos.protocol)} · ${shortMarketSubtitle(pos).substringAfter("· ").trim()}",
+                        fontFamily = MonoFont,
+                        fontSize = 12.sp,
+                        color = TextSecondary
+                    )
+                }
             }
             Text(
                 text = "${"%.2f".format(pos.distanceToLiqPct)}%",
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = MonoFont,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.SemiBold,
                 color = accent
             )
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            SheetRow("Mark", formatUsd(pos.markPriceUsd))
-            SheetRow("Liquidation", formatUsd(pos.liquidationPriceUsd), accent)
-            SheetRow("Size", formatUsd(pos.sizeUsd))
-            SheetRow("Collateral", formatUsd(pos.collateralUsd))
+        // Larger live CoinGecko sparkline + dashed liquidation cliff
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(84.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(BgCanvas)
+                .border(0.6.dp, Hairline, RoundedCornerShape(14.dp))
+                .padding(horizontal = 14.dp, vertical = 12.dp)
+        ) {
+            LiquidationSparkline(
+                points = pos.coingeckoRisk?.sparkline ?: emptyList(),
+                markPrice = pos.markPriceUsd,
+                liqPrice = pos.liquidationPriceUsd,
+                isCritical = pos.riskLevel == "CRITICAL",
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
+            SheetMetric("Mark", formatUsd(pos.markPriceUsd))
+            SheetMetric("Liquidation", formatUsd(pos.liquidationPriceUsd), accent)
+            SheetMetric("Size", formatUsd(pos.sizeUsd))
+            SheetMetric("Collateral", formatUsd(pos.collateralUsd))
             pos.coingeckoRisk?.let { cg ->
-                SheetRow("24h Vol", "${"%.1f".format(cg.realizedVol24hPct)}% (${"%.1f".format(pos.sigmaToLiq)}σ)")
+                SheetMetric("24h Vol", "${"%.1f".format(cg.realizedVol24hPct)}% · ${"%.1f".format(pos.sigmaToLiq)}σ")
                 if (cg.anomalousTradesCount > 0) {
-                    SheetRow("Anomalies", "${cg.anomalousTradesCount}", SignalWarn)
+                    SheetMetric("Anomalies", "${cg.anomalousTradesCount}", AccentAmber)
                 }
             }
         }
-
-        Spacer(modifier = Modifier.height(4.dp))
 
         Button(
             onClick = onRescue,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(54.dp),
+                .height(52.dp),
             shape = CircleShape,
             colors = ButtonDefaults.buttonColors(
                 containerColor = TextPrimary,
-                contentColor = Color(0xFF09090B)
+                contentColor = Color(0xFF090A0D)
             )
         ) {
             Text(
                 text = "Rescue on ${shortProtocol(pos.protocol)}",
+                fontFamily = DisplayFont,
                 fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                color = Color(0xFF090A0D)
             )
         }
     }
 }
 
 @Composable
-private fun SheetRow(label: String, value: String, valueColor: Color = TextPrimary) {
+private fun SheetMetric(label: String, value: String, valueColor: Color = TextPrimary) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(text = label, fontSize = 14.sp, color = TextMuted)
+        Text(text = label, fontFamily = DisplayFont, fontSize = 14.sp, color = TextSecondary)
         Text(
             text = value,
+            fontFamily = MonoFont,
             fontSize = 14.sp,
-            fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.Medium,
             color = valueColor
         )
@@ -797,6 +1024,7 @@ private fun SettingsSheet(
     ) {
         Text(
             text = "Settings",
+            fontFamily = DisplayFont,
             fontSize = 20.sp,
             fontWeight = FontWeight.SemiBold,
             color = TextPrimary
@@ -810,7 +1038,7 @@ private fun SettingsSheet(
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth(),
             textStyle = LocalTextStyle.current.copy(
-                fontFamily = FontFamily.Monospace,
+                fontFamily = MonoFont,
                 fontSize = 13.sp
             )
         )
@@ -820,12 +1048,12 @@ private fun SettingsSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("Alert Threshold", fontSize = 14.sp, color = TextSubtle)
+                Text("Alert Threshold", fontFamily = DisplayFont, fontSize = 14.sp, color = TextSecondary)
                 Text(
                     "< ${thresholdPct.roundToInt()}%",
+                    fontFamily = MonoFont,
                     fontSize = 14.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = SignalWarn
+                    color = AccentAmber
                 )
             }
             Slider(
@@ -835,7 +1063,7 @@ private fun SettingsSheet(
                 colors = SliderDefaults.colors(
                     thumbColor = TextPrimary,
                     activeTrackColor = TextPrimary,
-                    inactiveTrackColor = TrackDark
+                    inactiveTrackColor = HairlineStrong
                 )
             )
         }
@@ -848,7 +1076,7 @@ private fun SettingsSheet(
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth(),
             textStyle = LocalTextStyle.current.copy(
-                fontFamily = FontFamily.Monospace,
+                fontFamily = MonoFont,
                 fontSize = 12.sp
             )
         )
@@ -858,12 +1086,12 @@ private fun SettingsSheet(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Demo Positions", fontSize = 14.sp, color = TextSubtle)
+            Text("Demo Positions", fontFamily = DisplayFont, fontSize = 14.sp, color = TextSecondary)
             Switch(
                 checked = includeDemo,
                 onCheckedChange = onDemoChange,
                 colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color(0xFF09090B),
+                    checkedThumbColor = Color(0xFF090A0D),
                     checkedTrackColor = TextPrimary
                 )
             )
@@ -877,10 +1105,16 @@ private fun SettingsSheet(
             shape = CircleShape,
             colors = ButtonDefaults.buttonColors(
                 containerColor = TextPrimary,
-                contentColor = Color(0xFF09090B)
+                contentColor = Color(0xFF090A0D)
             )
         ) {
-            Text("Save & Sync", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                text = "Save",
+                fontFamily = DisplayFont,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color(0xFF090A0D)
+            )
         }
     }
 }
