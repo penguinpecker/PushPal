@@ -15,8 +15,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
@@ -28,7 +30,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -38,10 +42,12 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Notifications
@@ -170,8 +176,7 @@ class MainActivity : ComponentActivity() {
 private fun isValidWalletAddress(input: String): Boolean {
     val w = input.trim()
     val solRegex = Regex("^[1-9A-HJ-NP-Za-km-z]{32,44}$")
-    val evmRegex = Regex("^0x[0-9a-fA-F]{40}$")
-    return solRegex.matches(w) || evmRegex.matches(w)
+    return solRegex.matches(w)
 }
 
 private fun shortWallet(wallet: String): String {
@@ -407,7 +412,7 @@ fun PushPalApp() {
     fun scanWallet(address: String) {
         val clean = address.trim()
         if (!isValidWalletAddress(clean)) {
-            scanError = "Enter a valid Solana or 0x wallet"
+            scanError = "Enter a valid Solana wallet address"
             return
         }
         scanError = null
@@ -739,8 +744,417 @@ private fun PushPalSplashScreen() {
 }
 
 // =====================================================================
-// 2. PASTE WALLET & SCAN SCREEN
+// 2. SOLANA-ONLY ANIMATED FUNNEL LANDING & WALLET PASTE SCREEN
 // =====================================================================
+private data class FunnelPreviewItem(
+    val glyph: String,
+    val app: String,
+    val title: String,
+    val metric: String,
+    val fill: Float,
+    val colors: List<Color>
+)
+
+@Composable
+private fun SolanaFunnelHeroStage(
+    activeIndex: Int,
+    isScanning: Boolean
+) {
+    val previews = remember {
+        listOf(
+            FunnelPreviewItem(
+                glyph = "K",
+                app = "Kamino",
+                title = "Kamino · SOL Vault",
+                metric = "4.2%",
+                fill = 0.80f,
+                colors = listOf(Color(0xFF4F46E5), Color(0xFF6366F1))
+            ),
+            FunnelPreviewItem(
+                glyph = "J",
+                app = "Jupiter",
+                title = "BTC-PERP · 34x Long",
+                metric = "2.2%",
+                fill = 0.90f,
+                colors = listOf(Color(0xFF10B981), Color(0xFF34D399))
+            ),
+            FunnelPreviewItem(
+                glyph = "M",
+                app = "Magic Eden",
+                title = "NFT Floor Watch",
+                metric = "4.3 SOL",
+                fill = 0.72f,
+                colors = listOf(Color(0xFFFF5349), Color(0xFFFF7A59))
+            ),
+            FunnelPreviewItem(
+                glyph = "◎",
+                app = "Solana",
+                title = "SOL · Live Watch",
+                metric = "Live",
+                fill = 0.66f,
+                colors = listOf(Color(0xFF7C3AED), Color(0xFF2DD4BF))
+            )
+        )
+    }
+
+    val active = previews[activeIndex % previews.size]
+    val accentColor by animateColorAsState(
+        targetValue = active.colors.first(),
+        animationSpec = tween(420),
+        label = "funnelAccent"
+    )
+
+    val inf = rememberInfiniteTransition(label = "funnelFlow")
+    val packetT by inf.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(if (isScanning) 850 else 1600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "packetT"
+    )
+    val bobOffset by inf.animateFloat(
+        initialValue = -3.5f,
+        targetValue = 3.5f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1800, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "bobOffset"
+    )
+    val hubPulse by inf.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.32f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1350, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "hubPulse"
+    )
+    val hubPulseAlpha by inf.animateFloat(
+        initialValue = 0.28f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1350, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "hubPulseAlpha"
+    )
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = 16.dp,
+                shape = RoundedCornerShape(28.dp),
+                ambientColor = accentColor.copy(alpha = 0.18f),
+                spotColor = accentColor.copy(alpha = 0.14f)
+            ),
+        shape = RoundedCornerShape(28.dp),
+        color = CardWhite
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            accentColor.copy(alpha = 0.07f),
+                            CardWhite,
+                            BgCloud.copy(alpha = 0.55f)
+                        )
+                    )
+                )
+                .padding(horizontal = 16.dp, vertical = 18.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                // Row 1: 4 Solana Protocol Source Orbs
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    previews.forEachIndexed { idx, item ->
+                        val isCurrent = idx == activeIndex % previews.size
+                        val orbScale by animateFloatAsState(
+                            targetValue = if (isCurrent || isScanning) 1.12f else 0.92f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            ),
+                            label = "orbScale$idx"
+                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier.size(50.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isCurrent || isScanning) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(50.dp)
+                                            .clip(CircleShape)
+                                            .background(item.colors.first().copy(alpha = 0.18f))
+                                    )
+                                }
+                                val orbColors = if (isCurrent || isScanning) {
+                                    item.colors
+                                } else {
+                                    item.colors.map { it.copy(alpha = 0.65f) }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .scale(orbScale)
+                                        .clip(CircleShape)
+                                        .background(Brush.linearGradient(orbColors)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = item.glyph,
+                                        fontFamily = RoundedDisplayFont,
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                            Text(
+                                text = item.app,
+                                fontFamily = RoundedDisplayFont,
+                                fontSize = 11.sp,
+                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isCurrent) InkDark else InkMuted
+                            )
+                        }
+                    }
+                }
+
+                // Row 2: Animated Converging Signal Funnel Canvas + Central PushPal Hub
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(92.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val w = size.width
+                        val h = size.height
+                        val startXs = listOf(w * 0.14f, w * 0.38f, w * 0.62f, w * 0.86f)
+                        val hubX = w * 0.5f
+                        val hubY = h * 0.52f
+                        val activeIdx = activeIndex % previews.size
+
+                        // Helper to evaluate cubic Bezier point at t
+                        fun cubicPoint(
+                            p0: Offset,
+                            p1: Offset,
+                            p2: Offset,
+                            p3: Offset,
+                            t: Float
+                        ): Offset {
+                            val u = 1f - t
+                            val tt = t * t
+                            val uu = u * u
+                            val uuu = uu * u
+                            val ttt = tt * t
+                            val x = uuu * p0.x + 3 * uu * t * p1.x + 3 * u * tt * p2.x + ttt * p3.x
+                            val y = uuu * p0.y + 3 * uu * t * p1.y + 3 * u * tt * p2.y + ttt * p3.y
+                            return Offset(x, y)
+                        }
+
+                        startXs.forEachIndexed { idx, sx ->
+                            val p0 = Offset(sx, 2.dp.toPx())
+                            val p1 = Offset(sx, h * 0.36f)
+                            val p2 = Offset(hubX, h * 0.24f)
+                            val p3 = Offset(hubX, hubY)
+
+                            val path = Path().apply {
+                                moveTo(p0.x, p0.y)
+                                cubicTo(p1.x, p1.y, p2.x, p2.y, p3.x, p3.y)
+                            }
+                            val isActiveCurve = idx == activeIdx || isScanning
+                            drawPath(
+                                path = path,
+                                color = if (isActiveCurve) {
+                                    previews[idx].colors.first().copy(alpha = 0.45f)
+                                } else {
+                                    ChipIdle
+                                },
+                                style = Stroke(
+                                    width = if (isActiveCurve) 2.4.dp.toPx() else 1.5.dp.toPx(),
+                                    cap = StrokeCap.Round
+                                )
+                            )
+
+                            if (isActiveCurve) {
+                                val t1 = (packetT + idx * 0.17f) % 1f
+                                val pt = cubicPoint(p0, p1, p2, p3, t1)
+                                drawCircle(
+                                    color = previews[idx].colors.first().copy(alpha = 0.28f),
+                                    radius = 7.dp.toPx(),
+                                    center = pt
+                                )
+                                drawCircle(
+                                    color = previews[idx].colors.first(),
+                                    radius = 3.6.dp.toPx(),
+                                    center = pt
+                                )
+                            }
+                        }
+
+                        // Output beam from PushPal hub down to Live Notification Bar
+                        drawLine(
+                            color = accentColor.copy(alpha = 0.55f),
+                            start = Offset(hubX, hubY),
+                            end = Offset(hubX, h),
+                            strokeWidth = 2.6.dp.toPx(),
+                            cap = StrokeCap.Round
+                        )
+                        val dropY = hubY + (h - hubY) * packetT
+                        drawCircle(
+                            color = accentColor,
+                            radius = 3.5.dp.toPx(),
+                            center = Offset(hubX, dropY)
+                        )
+                    }
+
+                    // Pulsing PushPal Center Hub
+                    Box(contentAlignment = Alignment.Center) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .scale(hubPulse)
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(accentColor.copy(alpha = hubPulseAlpha))
+                        )
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_pushpal_brand),
+                            contentDescription = "PushPal Hub",
+                            modifier = Modifier
+                                .size(38.dp)
+                                .shadow(
+                                    elevation = 8.dp,
+                                    shape = RoundedCornerShape(12.dp),
+                                    ambientColor = BrandBlue.copy(alpha = 0.35f),
+                                    spotColor = BrandBlue.copy(alpha = 0.35f)
+                                )
+                                .clip(RoundedCornerShape(12.dp))
+                        )
+                    }
+                }
+
+                // Row 3: Levitating Animated Live Seeker Notification Bar Preview
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .offset(y = bobOffset.dp)
+                        .shadow(
+                            elevation = 12.dp,
+                            shape = RoundedCornerShape(20.dp),
+                            ambientColor = accentColor.copy(alpha = 0.24f),
+                            spotColor = accentColor.copy(alpha = 0.16f)
+                        ),
+                    shape = RoundedCornerShape(20.dp),
+                    color = CardWhite
+                ) {
+                    AnimatedContent(
+                        targetState = active,
+                        transitionSpec = {
+                            (fadeIn(tween(260)) + slideInVertically(tween(280)) { it / 3 }) togetherWith
+                                (fadeOut(tween(180)) + slideOutVertically(tween(220)) { -it / 3 })
+                        },
+                        label = "notifPreview"
+                    ) { item ->
+                        val animatedFill by animateFloatAsState(
+                            targetValue = item.fill,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessLow
+                            ),
+                            label = "previewFill"
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(Brush.linearGradient(item.colors)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = item.glyph,
+                                    fontFamily = RoundedDisplayFont,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
+
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = item.title,
+                                        fontFamily = RoundedDisplayFont,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = InkDark,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = item.metric,
+                                        fontFamily = MonoFont,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = item.colors.first()
+                                    )
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(7.dp)
+                                        .clip(CircleShape)
+                                        .background(TrackSoft)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxHeight()
+                                            .fillMaxWidth(animatedFill)
+                                            .clip(CircleShape)
+                                            .background(Brush.horizontalGradient(item.colors))
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun PasteWalletScreen(
     walletInput: String,
@@ -753,7 +1167,21 @@ private fun PasteWalletScreen(
     onFindPositions: () -> Unit
 ) {
     val isValid = isValidWalletAddress(walletInput)
-    val supportedApps = listOf("Kamino", "Jupiter", "Magic Eden", "Solana", "Hyperliquid")
+    var funnelTick by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(2500)
+            funnelTick += 1
+        }
+    }
+
+    val activeStep = when {
+        isScanning -> 1
+        isValid -> 0
+        else -> funnelTick % 3
+    }
+    val steps = listOf("1 Paste", "2 Pick", "3 Live Bar")
 
     Box(
         modifier = Modifier
@@ -766,41 +1194,53 @@ private fun PasteWalletScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 24.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            // Top bar
+            // Top bar: PushPal + Solana badge
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                if (canGoBack) {
-                    Surface(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .clickable(onClick = onBack),
-                        shape = CircleShape,
-                        color = CardWhite
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "Back",
-                                tint = InkDark,
-                                modifier = Modifier.size(20.dp)
-                            )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(11.dp)
+                ) {
+                    if (canGoBack) {
+                        Surface(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onBack),
+                            shape = CircleShape,
+                            color = CardWhite
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = InkDark,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
+                    } else {
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_pushpal_brand),
+                            contentDescription = "PushPal",
+                            modifier = Modifier
+                                .size(38.dp)
+                                .shadow(
+                                    elevation = 8.dp,
+                                    shape = RoundedCornerShape(12.dp),
+                                    ambientColor = BrandBlue.copy(alpha = 0.25f),
+                                    spotColor = BrandBlue.copy(alpha = 0.25f)
+                                )
+                                .clip(RoundedCornerShape(12.dp))
+                        )
                     }
-                } else {
-                    Image(
-                        painter = painterResource(id = R.drawable.ic_pushpal_brand),
-                        contentDescription = "PushPal",
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                    )
                     Text(
                         text = "PushPal",
                         fontFamily = RoundedDisplayFont,
@@ -810,19 +1250,80 @@ private fun PasteWalletScreen(
                         color = InkDark
                     )
                 }
+
+                // Solana-only pill badge
+                Surface(
+                    shape = CircleShape,
+                    color = CardWhite
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(Color(0xFF9945FF), Color(0xFF14F195))
+                                    )
+                                )
+                        )
+                        Text(
+                            text = "Solana",
+                            fontFamily = RoundedDisplayFont,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = InkDark
+                        )
+                    }
+                }
             }
 
-            // Center wallet paste card
-            Column(
+            // Fancy Animated Signal Funnel Hero Stage
+            SolanaFunnelHeroStage(
+                activeIndex = funnelTick,
+                isScanning = isScanning
+            )
+
+            // 3-Step Animated Funnel Strip
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(18.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                steps.forEachIndexed { idx, label ->
+                    val highlighted = idx == activeStep
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        shape = CircleShape,
+                        color = if (highlighted) InkDark else CardWhite
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                fontFamily = RoundedDisplayFont,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (highlighted) Color.White else InkMuted
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Clean Solana Wallet Paste Card
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    text = "Watch a wallet",
+                    text = "Watch a Solana wallet",
                     fontFamily = RoundedDisplayFont,
-                    fontSize = 32.sp,
+                    fontSize = 26.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.9).sp,
+                    letterSpacing = (-0.7).sp,
                     color = InkDark
                 )
 
@@ -839,7 +1340,7 @@ private fun PasteWalletScreen(
                     color = CardWhite
                 ) {
                     Column(
-                        modifier = Modifier.padding(18.dp),
+                        modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         OutlinedTextField(
@@ -847,7 +1348,7 @@ private fun PasteWalletScreen(
                             onValueChange = onWalletChange,
                             placeholder = {
                                 Text(
-                                    text = "Paste Solana or 0x address",
+                                    text = "Paste Solana address",
                                     fontFamily = RoundedDisplayFont,
                                     fontSize = 15.sp,
                                     color = InkMuted
@@ -919,33 +1420,11 @@ private fun PasteWalletScreen(
                             }
 
                             Text(
-                                text = "Read-only",
-                                fontFamily = RoundedDisplayFont,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = InkMuted
-                            )
-                        }
-                    }
-                }
-
-                // Discovered protocol pills
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    items(supportedApps) { app ->
-                        Surface(
-                            shape = CircleShape,
-                            color = if (isScanning) BrandBlueSoft else ChipIdle.copy(alpha = 0.8f)
-                        ) {
-                            Text(
-                                text = app,
-                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+                                text = "Read-only · No signing",
                                 fontFamily = RoundedDisplayFont,
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (isScanning) BrandBlue else InkMuted
+                                fontWeight = FontWeight.Medium,
+                                color = InkMuted
                             )
                         }
                     }
@@ -963,7 +1442,9 @@ private fun PasteWalletScreen(
                 }
             }
 
-            // Bottom Find Positions CTA
+            Spacer(modifier = Modifier.weight(1f, fill = false))
+
+            // Primary Cobalt CTA
             Button(
                 onClick = onFindPositions,
                 enabled = isValid && !isScanning,
@@ -992,7 +1473,7 @@ private fun PasteWalletScreen(
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     Text(
-                        text = "Scanning wallet…",
+                        text = "Scanning Solana…",
                         fontFamily = RoundedDisplayFont,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
