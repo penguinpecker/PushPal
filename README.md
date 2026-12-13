@@ -88,7 +88,7 @@ Solana DeFi protocols don't call your phone before a wick liquidates your positi
 
 | Resource | Link |
 |---|---|
-| **Installable Solana Seeker APK** | [**PushPal-Seeker-v1.0.0.apk**](https://github.com/penguinpecker/PushPal/releases/tag/v1.0.0) (pre-wired to live Railway backend) |
+| **Installable Solana Seeker APK (Direct)** | [**apk/PushPal-Seeker.apk**](https://github.com/penguinpecker/PushPal/raw/main/apk/PushPal-Seeker.apk) (or [GitHub Release v1.0.0](https://github.com/penguinpecker/PushPal/releases/tag/v1.0.0)) |
 | **Live Railway Watcher & Console** | https://liqpulse-api-production.up.railway.app |
 | **Live Health Check** | https://liqpulse-api-production.up.railway.app/health |
 
@@ -156,9 +156,9 @@ Base URL: `https://liqpulse-api-production.up.railway.app`
 ## Quickstart
 
 ### 1. Install on Solana Seeker (Fastest)
-1. Download [`PushPal-Seeker-v1.0.0.apk`](https://github.com/penguinpecker/PushPal/releases/tag/v1.0.0) on your Seeker, or install via ADB:
+1. Download [`apk/PushPal-Seeker.apk`](https://github.com/penguinpecker/PushPal/raw/main/apk/PushPal-Seeker.apk) (or via [Release v1.0.0](https://github.com/penguinpecker/PushPal/releases/tag/v1.0.0)) directly on your Seeker, or install via ADB:
    ```bash
-   adb install -r PushPal-Seeker-v1.0.0.apk
+   adb install -r apk/PushPal-Seeker.apk
    ```
 2. Open **PushPal** → tap **`⚡ Paste & Scan`** (or paste any Solana address and tap **`Scan Positions →`**).
 3. In **Flip Your Alerts**, switch on the apps/positions you care about and toggle individual alert types (`Live Position`, `Liquidation`, `NFT Sold`, `Floor Move`, `Price Move`).
