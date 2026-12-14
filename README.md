@@ -3,18 +3,18 @@
 </p>
 
 <p align="center">
-  <strong>Read-only, zero-signing Solana Seeker alerts for Perps, Kamino Lending, Active NFT Listings &amp; Tokens.</strong><br />
-  Powered by live on-chain readers, <strong>CoinGecko Onchain API</strong> volatility &amp; sparklines, and a Railway SSE push server.
+  <strong>Native Solana Seeker alerts for Perps, Kamino Lending, Active NFT Listings &amp; Tokens.</strong><br />
+  Connect via <strong>Solana Mobile Wallet Adapter (MWA 2.0)</strong> or paste any public key read-only — powered by live on-chain readers, <strong>CoinGecko Onchain API</strong>, and a Railway SSE push server.
 </p>
 
 <p align="center">
-  <a href="https://github.com/penguinpecker/PushPal/releases/tag/v1.0.0">
+  <a href="https://github.com/penguinpecker/PushPal/raw/main/apk/PushPal-Seeker.apk">
     <img src="https://img.shields.io/badge/Download-Seeker%20APK%20v1.0.0-2474FF?style=for-the-badge&logo=android&logoColor=white" alt="Download Seeker APK" />
   </a>
-  <a href="https://liqpulse-api-production.up.railway.app">
+  <a href="https://pushpal-api-production-9cd9732f.up.railway.app">
     <img src="https://img.shields.io/badge/Live%20Server-Railway-181A20?style=for-the-badge&logo=railway&logoColor=white" alt="Live Railway Server" />
   </a>
-  <img src="https://img.shields.io/badge/Solana-Read--Only%20%C2%B7%20No%20Signing-16A34A?style=for-the-badge" alt="Solana Read-Only" />
+  <img src="https://img.shields.io/badge/Solana%20Mobile-MWA%202.0%20%2B%20Seeker-16A34A?style=for-the-badge" alt="Solana Mobile MWA 2.0" />
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-MIT-6B7280?style=for-the-badge" alt="MIT License" />
   </a>
@@ -24,12 +24,11 @@
 
 ## Why PushPal?
 
-Solana DeFi protocols don't call your phone before a wick liquidates your position—and Magic Eden won't ping your Seeker the second your listed NFT fills.
+Solana DeFi protocols don't call your phone before a wick liquidates your position—and Magic Eden won't ping your Seeker the second your listed NFT fills. PushPal turns your phone's notification shade into a live Solana command center:
 
-**PushPal fixes that with zero wallet connection risk:**
-- **100% Read-Only (No Wallet Signing):** Just paste any public Solana wallet address. Never sign a transaction, never expose a seed phrase, zero drainer surface.
+- **Connect Wallet (MWA 2.0) OR Paste Read-Only:** Tap **Connect Wallet** to authorize via Seed Vault / Phantom / Fake Wallet and sign a safe off-chain alert verification message—or paste any public Solana address read-only with zero signing.
 - **100% Real Mainnet Data Only:** Zero fake or stock positions. Every card reflects live Solana mainnet state + real-time **CoinGecko Onchain API** pricing, 24h realized volatility (σ), and hourly OHLCV sparklines.
-- **Per-Position Notification Types:** Choose exactly what alerts you want on *each individual position*—pin a **Live Position Bar** in your Android status shade, arm **Liquidation** danger warnings, get an instant **`NFT Sold!`** push on active listings, or watch sharp **Price Moves**.
+- **Per-Position Notification Types:** Choose exactly what alerts you want on *each individual position*—pin a **Live Position Bar** in your Android status shade, arm **Liquidation** warnings, get an instant **`NFT Sold!`** push on active listings, or watch sharp **Price Moves**.
 - **Anti-Spam Smart Deduplication:** State-change tracking on both the Railway server and Android guarantees you never get spammed with duplicate alerts—PushPal only re-pings if risk escalates (`WARNING → CRITICAL`), liquidation distance tightens further (`≥ 1.5%`), or an NFT sells.
 
 ---
@@ -39,9 +38,9 @@ Solana DeFi protocols don't call your phone before a wick liquidates your positi
 <table>
   <tr>
     <td align="center" width="33%">
-      <strong>1. Drop a Solana Wallet</strong><br />
-      <sub>Animated signal funnel · 1-tap Paste &amp; Scan</sub><br /><br />
-      <img src="docs/wallet-onboarding.png" alt="PushPal Solana Funnel Landing" width="245" />
+      <strong>1. Connect Wallet or Paste</strong><br />
+      <sub>Animated Solana funnel · MWA 2.0 + Read-only paste</sub><br /><br />
+      <img src="docs/wallet-onboarding.png" alt="PushPal Solana Funnel Landing with Connect Wallet and Paste" width="245" />
     </td>
     <td align="center" width="33%">
       <strong>2. Flip Your Alerts</strong><br />
@@ -50,7 +49,7 @@ Solana DeFi protocols don't call your phone before a wick liquidates your positi
     </td>
     <td align="center" width="33%">
       <strong>3. Live Dashboard</strong><br />
-      <sub>Real PnL, Mark → Liq, Active Listings &amp; Tokens</sub><br /><br />
+      <sub>Official logos, live PnL, Mark → Liq, Listed NFTs &amp; Tokens</sub><br /><br />
       <img src="docs/app-home.png" alt="PushPal Home Dashboard" width="245" />
     </td>
   </tr>
@@ -73,6 +72,37 @@ Solana DeFi protocols don't call your phone before a wick liquidates your positi
 
 ---
 
+## How Solana Mobile is used
+
+PushPal is a **100% native Android app (Kotlin + Jetpack Compose)** engineered specifically for **Solana Seeker**—not a wrapped web app or PWA:
+
+1. **Solana Mobile Wallet Adapter (`mobile-wallet-adapter-clientlib-ktx:2.0.8`):**
+   - Implemented in [`SolanaMwaManager.kt`](android/app/src/main/java/com/liqpulse/seeker/SolanaMwaManager.kt) using `ActivityResultSender`, `ConnectionIdentity`, and `MobileWalletAdapter.transact(sender)`.
+   - Connects natively to **Seed Vault Wallet on Seeker** (as well as Phantom, Solflare, and Solana Mobile Fake Wallet), retrieves the user's Solana public key, and executes `signMessagesDetached(...)` in the same session for a zero-risk off-chain alert verification signature (`MWA ✓` badge on Home).
+   - Also supports pasting any public Solana wallet read-only alongside MWA connect so users can monitor multiple wallets effortlessly.
+2. **Phone-Native Foreground Notification Bar (`LiqPulseMonitorService.kt` + `NotificationHelper.kt`):**
+   - Uses an Android `dataSync` Foreground Service over a persistent OkHttp Server-Sent Events (SSE) stream to render a continuously updating **0–100 Position Health Progress Bar** (`NotificationCompat.Builder.setProgress`) directly inside the Android notification shade—something a browser tab cannot do.
+   - Dispatches high-priority heads-up vibration alerts (`pushpal_alerts` channel) with the PushPal app logo and 1-tap deep links (`Rescue`, `Repay`, `Listing`) directly into Jupiter Perps, Kamino Lend, and Magic Eden.
+3. **Native Android 12+ SplashScreen & Haptics:**
+   - Zero-flash `androidx.core:core-splashscreen` launch transition and tactile haptic feedback on every switch, chip, and action.
+
+---
+
+## How CoinGecko API is used
+
+Built for **Long Tail: A CoinGecko API Hackathon on Solana**. `COINGECKO_API_KEY` stays **exclusively on the Railway backend** (never bundled in the Android APK or committed to git) with TTL caching, Demo/Pro tier auto-routing (`COINGECKO_API_TIER`), and clickable **`Market data by CoinGecko API`** attribution wherever market data is displayed.
+
+| CoinGecko Endpoint | Role in PushPal |
+|---|---|
+| `GET /api/v3/onchain/networks/solana/tokens/multi/{mints}` | Batch-resolves token symbols, names, and 24h volume for every SPL token discovered in a user's wallet |
+| `GET /api/v3/onchain/simple/networks/solana/token_price/{mints}?include_24hr_price_change=true` | Batch-prices up to 30 Solana wallet tokens & SOL/USD conversion for Magic Eden listings in one call |
+| `GET /api/v3/onchain/networks/solana/tokens/{mint}/pools` | Locates the deepest Solana DEX pool (matching exact base/quote side) for collateral and perp assets |
+| `GET /api/v3/onchain/networks/solana/pools/{pool}/ohlcv/hour?aggregate=1&limit=48` | Powers live 24h sparklines and calculates 24h realized log-return volatility for **σ-Distance to Liquidation** |
+| `GET /api/v3/onchain/networks/solana/pools/{pool}/trades` | Scans the latest 300 pool swaps for `is_anomalous` bursts and whale sells (`≥ 2%` of pool TVL) |
+| `GET /api/v3/simple/price` | Spot price cross-check for major Solana assets |
+
+---
+
 ## Live Solana Integrations & Per-Position Alert Types
 
 | Platform | Category | Live On-Chain Telemetry | Per-Position Alert Options |
@@ -89,11 +119,11 @@ Solana DeFi protocols don't call your phone before a wick liquidates your positi
 | Resource | Link |
 |---|---|
 | **Installable Solana Seeker APK (Direct)** | [**apk/PushPal-Seeker.apk**](https://github.com/penguinpecker/PushPal/raw/main/apk/PushPal-Seeker.apk) (or [GitHub Release v1.0.0](https://github.com/penguinpecker/PushPal/releases/tag/v1.0.0)) |
-| **Live Railway Watcher & Console** | https://liqpulse-api-production.up.railway.app |
-| **Live Health Check** | https://liqpulse-api-production.up.railway.app/health |
+| **Live Railway Watcher & Console** | https://pushpal-api-production-9cd9732f.up.railway.app |
+| **Live Health Check** | https://pushpal-api-production-9cd9732f.up.railway.app/health |
 
 ### Try Immediately with Real Active Mainnet Wallets
-Copy any public address below and tap **`⚡ Paste & Scan`** inside PushPal on your Seeker:
+Connect your Seeker wallet via **MWA** or paste any public address below read-only:
 
 | Showcase | Mainnet Public Address | Live Positions |
 |---|---|---|
@@ -114,33 +144,19 @@ flowchart LR
     CG["CoinGecko Onchain API\n(Batch Pricing, Pools, OHLCV Vol, 300 Trades)\nServer-Side Key Only"] --> S
 
     S["PushPal Railway Watcher\n(Node.js · Express · TypeScript)"]
-    S -->|"SSE /api/stream\nFiltered by per-position posModes\n+ Anti-Spam State Dedupe"| A["Solana Seeker Android App\n(Kotlin · Jetpack Compose · Foreground Service)"]
+    S -->|"SSE /api/stream\nPer-position posModes\n+ Anti-Spam State Dedupe"| A["Solana Seeker Android App\n(Kotlin · Jetpack Compose · MWA 2.0)"]
     S -.->|"Optional Google Cloud\nFCM HTTP v1 Push"| A
 
+    W["Seed Vault / Phantom / Fake Wallet"] <-->|"MWA 2.0 Connect + Sign"| A
     A --> N1["Live Position Bar\n(0–100 Status Shade Meter)"]
     A --> N2["Instant Push Alerts\n(Liquidation · NFT Sold · Price Move)"]
 ```
 
 ---
 
-## CoinGecko Onchain API Integration
-
-Built for **Long Tail: A CoinGecko API Hackathon on Solana**. `COINGECKO_API_KEY` stays **strictly on the Railway backend** (never bundled in the APK) with TTL caching and automatic Demo / Pro tier routing (`COINGECKO_API_TIER`).
-
-| CoinGecko Endpoint | How PushPal Uses It |
-|---|---|
-| `GET /api/v3/onchain/networks/solana/tokens/multi/{mints}` | Batch-resolves token symbols, names, and 24h volume for every SPL token discovered in a user's wallet |
-| `GET /api/v3/onchain/simple/networks/solana/token_price/{mints}?include_24hr_price_change=true` | Batch-prices up to 30 Solana wallet tokens & SOL/USD conversion for Magic Eden listings in one call |
-| `GET /api/v3/onchain/networks/solana/tokens/{mint}/pools` | Locates the deepest Solana DEX pool (accurately matching base/quote side) for collateral and perp assets |
-| `GET /api/v3/onchain/networks/solana/pools/{pool}/ohlcv/hour?aggregate=1&limit=48` | Powers live 24h sparklines and calculates 24h realized log-return volatility for **σ-Distance to Liquidation** |
-| `GET /api/v3/onchain/networks/solana/pools/{pool}/trades` | Scans the latest 300 pool swaps for `is_anomalous` bursts and whale sells (`≥ 2%` of pool TVL) |
-| `GET /api/v3/simple/price` | Spot price cross-check for major Solana assets |
-
----
-
 ## Server API Reference
 
-Base URL: `https://liqpulse-api-production.up.railway.app`
+Base URL: `https://pushpal-api-production-9cd9732f.up.railway.app`
 
 | Method & Endpoint | Description |
 |---|---|
@@ -160,7 +176,7 @@ Base URL: `https://liqpulse-api-production.up.railway.app`
    ```bash
    adb install -r apk/PushPal-Seeker.apk
    ```
-2. Open **PushPal** → tap **`⚡ Paste & Scan`** (or paste any Solana address and tap **`Scan Positions →`**).
+2. Open **PushPal** → tap **`Connect Wallet`** to connect & sign via Solana Mobile Wallet Adapter (Seed Vault / Phantom / Fake Wallet), **or** paste any public Solana address read-only and tap **`Scan →`**.
 3. In **Flip Your Alerts**, switch on the apps/positions you care about and toggle individual alert types (`Live Position`, `Liquidation`, `NFT Sold`, `Floor Move`, `Price Move`).
 4. Tap **`Turn On Alerts`** and pull down your notification shade to see your live status bar + PushPal logo alerts.
 
@@ -193,7 +209,7 @@ railway up --service pushpal-api
 Requires JDK 17 and Android SDK (API 35):
 ```bash
 cd android
-./gradlew assembleDebug -PRAILWAY_URL=https://liqpulse-api-production.up.railway.app
+./gradlew assembleDebug -PRAILWAY_URL=https://pushpal-api-production-9cd9732f.up.railway.app
 # Output: android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
@@ -203,6 +219,8 @@ cd android
 
 ```text
 PushPal/
+├── apk/
+│   └── PushPal-Seeker.apk             # Pre-built installable Seeker APK (wired to live Railway backend)
 ├── server/                            # Railway Node.js + TypeScript watcher & push server
 │   ├── src/
 │   │   ├── index.ts                   # Express API, SSE push stream, per-position posModes, NFT sale watcher & anti-spam dedupe
@@ -211,11 +229,13 @@ PushPal/
 │   │   ├── fcm.ts                     # Optional Google Cloud FCM HTTP v1 push dispatcher
 │   │   └── types.ts                   # Shared telemetry & alert schemas
 │   ├── Dockerfile                     # Production container for Railway
-│   └── railway.json                   # Railway build & /health check config
+│   ├── railway.json                   # Railway build & /health check config
+│   └── .env.example                   # Environment variable template (no real keys)
 ├── android/                           # Native Kotlin + Jetpack Compose Solana Seeker app
 │   └── app/src/main/
 │       ├── java/com/liqpulse/seeker/
-│       │   ├── MainActivity.kt        # Splash, animated Solana funnel, per-position alert chips, home & rescue sheets
+│       │   ├── MainActivity.kt        # Splash, animated Solana funnel, MWA + paste flow, per-position chips, home & rescue sheets
+│       │   ├── SolanaMwaManager.kt    # Solana Mobile Wallet Adapter 2.0 (connect + signMessagesDetached) & Base58
 │       │   ├── LiqPulseMonitorService.kt  # Foreground Service + OkHttp SSE push listener
 │       │   ├── NotificationHelper.kt  # Rounded PushPal logo notifications, live progress bar & anti-spam dedupe
 │       │   └── Models.kt              # JSON parsers for snapshots, structured telemetry & alerts

@@ -1,0 +1,34 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "liqpulse-api",
+  "account_id": "e8b5ee210f1b2e81a54d5c3be15c1326",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-03-01",
+  "observability": { "enabled": true },
+  "vars": {
+    "COINGECKO_API_TIER": "demo"
+  },
+  "containers": [
+    {
+      "class_name": "LiqPulseContainer",
+      "image": "../server/Dockerfile",
+      "image_build_context": "../server",
+      "max_instances": 2,
+      "instance_type": "lite"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "LIQPULSE_CONTAINER",
+        "class_name": "LiqPulseContainer"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["LiqPulseContainer"]
+    }
+  ]
+}

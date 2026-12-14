@@ -94,6 +94,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import com.solana.mobilewalletadapter.clientlib.ActivityResultSender
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -152,6 +153,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
+        val activityResultSender = ActivityResultSender(this)
+        val mwaManager = SolanaMwaManager()
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(
                 android.graphics.Color.TRANSPARENT,
@@ -180,7 +183,10 @@ class MainActivity : ComponentActivity() {
                 ),
                 typography = typography
             ) {
-                PushPalApp()
+                PushPalApp(
+                    activityResultSender = activityResultSender,
+                    mwaManager = mwaManager
+                )
             }
         }
     }
@@ -331,7 +337,10 @@ private fun decodePositionModes(raw: String?): Map<String, Set<String>> {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PushPalApp() {
+fun PushPalApp(
+    activityResultSender: ActivityResultSender,
+    mwaManager: SolanaMwaManager
+) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -341,11 +350,9 @@ fun PushPalApp() {
     val isMonitoring by PulseRepository.isMonitoring.collectAsState()
 
     var savedWallet by remember { mutableStateOf(prefs.getString("saved_wallet", "") ?: "") }
+    var connectedViaMwa by remember { mutableStateOf(prefs.getBoolean("connected_via_mwa", false)) }
     var serverUrl by remember {
-        mutableStateOf(
-            prefs.getString("serverUrl", BuildConfig.DEFAULT_SERVER_URL)
-                ?: BuildConfig.DEFAULT_SERVER_URL
-        )
+        mutableStateOf(BuildConfig.DEFAULT_SERVER_URL)
     }
     var thresholdPct by remember { mutableFloatStateOf(prefs.getFloat("threshold", 10f)) }
 
@@ -365,9 +372,10 @@ fun PushPalApp() {
     var currentScreen by remember { mutableStateOf(AppScreen.SPLASH) }
     var isEditingFromHome by remember { mutableStateOf(false) }
 
-    // Wallet Paste screen state
+    // Wallet Paste / Connect screen state
     var walletInput by remember { mutableStateOf(savedWallet) }
     var isScanning by remember { mutableStateOf(false) }
+    var isConnectingWallet by remember { mutableStateOf(false) }
     var scanError by remember { mutableStateOf<String?>(null) }
 
     // Home state
@@ -500,7 +508,7 @@ fun PushPalApp() {
         }
     }
 
-    fun scanWallet(address: String) {
+    fun scanWallet(address: String, fromMwa: Boolean = false) {
         val clean = address.trim()
         if (!isValidWalletAddress(clean)) {
             scanError = "Enter a valid Solana wallet address"
@@ -514,21 +522,53 @@ fun PushPalApp() {
                     PulseRepository.fetchSnapshotOnce(serverUrl, clean)
                 }
                 isScanning = false
-                if (snap.positions.isEmpty()) {
-                    scanError = "No active positions found on this wallet"
-                    return@launch
-                }
+                connectedViaMwa = fromMwa
+                prefs.edit().putBoolean("connected_via_mwa", fromMwa).apply()
                 savedWallet = clean
                 NotificationHelper.clearAlertDedupeForWalletChange()
+
+                if (snap.positions.isEmpty()) {
+                    if (fromMwa) {
+                        // Connected & signed via MWA — enter Home cleanly even on an empty test wallet
+                        enabledPositionIds = emptySet()
+                        positionModes = emptyMap()
+                        hasConfiguredPrefs = true
+                        persistAlertConfig(clean, emptySet(), thresholdPct, emptyMap(), emptyList())
+                        currentScreen = AppScreen.HOME
+                        toastMsg = "Wallet verified via MWA ✓"
+                    } else {
+                        scanError = "No active positions found on this wallet"
+                    }
+                    return@launch
+                }
                 // Pre-enable all newly discovered positions with their smart per-position default alert types
                 enabledPositionIds = snap.positions.map { it.id }.toSet()
                 positionModes = snap.positions.associate { it.id to defaultModesFor(it) }
                 hasConfiguredPrefs = false
                 isEditingFromHome = false
                 currentScreen = AppScreen.CONFIGURE_ALERTS
+                if (fromMwa) toastMsg = "Wallet verified via MWA ✓"
             } catch (_: Exception) {
                 isScanning = false
                 scanError = "Could not reach PushPal server"
+            }
+        }
+    }
+
+    fun connectMwaWallet() {
+        scanError = null
+        isConnectingWallet = true
+        scope.launch {
+            when (val outcome = mwaManager.connectAndSign(activityResultSender)) {
+                is MwaConnectOutcome.Success -> {
+                    isConnectingWallet = false
+                    walletInput = outcome.walletAddress
+                    scanWallet(outcome.walletAddress, fromMwa = true)
+                }
+                is MwaConnectOutcome.Error -> {
+                    isConnectingWallet = false
+                    scanError = outcome.message
+                }
             }
         }
     }
@@ -580,10 +620,15 @@ fun PushPalApp() {
                     walletInput = walletInput,
                     canGoBack = savedWallet.isNotBlank() && hasConfiguredPrefs,
                     isScanning = isScanning,
+                    isConnectingWallet = isConnectingWallet,
                     errorMessage = scanError,
                     onWalletChange = {
                         walletInput = it
                         scanError = null
+                    },
+                    onConnectWallet = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        connectMwaWallet()
                     },
                     onPasteClick = {
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -603,7 +648,7 @@ fun PushPalApp() {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             walletInput = clip
                             scanError = null
-                            scanWallet(clip)
+                            scanWallet(clip, fromMwa = false)
                         } else {
                             scanError = "Copy a Solana wallet address to clipboard first"
                         }
@@ -611,7 +656,7 @@ fun PushPalApp() {
                     onBack = { currentScreen = AppScreen.HOME },
                     onFindPositions = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        scanWallet(walletInput)
+                        scanWallet(walletInput, fromMwa = false)
                     }
                 )
             }
@@ -694,6 +739,7 @@ fun PushPalApp() {
             AppScreen.HOME -> {
                 PushPalHomeScreen(
                     wallet = savedWallet,
+                    connectedViaMwa = connectedViaMwa,
                     snapshot = snapshot,
                     isMonitoring = isMonitoring,
                     activeTab = activeTab,
@@ -1312,8 +1358,10 @@ private fun PasteWalletScreen(
     walletInput: String,
     canGoBack: Boolean,
     isScanning: Boolean,
+    isConnectingWallet: Boolean,
     errorMessage: String?,
     onWalletChange: (String) -> Unit,
+    onConnectWallet: () -> Unit,
     onPasteClick: () -> Unit,
     onPasteAndScan: () -> Unit,
     onBack: () -> Unit,
@@ -1518,7 +1566,7 @@ private fun PasteWalletScreen(
                 }
             }
 
-            // 5. Floating Bottom Wallet Input Dock + Creative Tactile CTA
+            // 5. Floating Bottom Wallet Dock: Connect Wallet (MWA) + Paste Wallet (Read-Only)
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1535,52 +1583,86 @@ private fun PasteWalletScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    // Option A: Official Solana Mobile Wallet Adapter (Connect + Sign)
+                    val busy = isScanning || isConnectingWallet
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp)
+                            .shadow(
+                                elevation = 12.dp,
+                                shape = CircleShape,
+                                ambientColor = BrandBlue.copy(alpha = 0.35f),
+                                spotColor = BrandBlue.copy(alpha = 0.35f)
+                            )
+                            .clip(CircleShape)
+                            .background(
+                                Brush.horizontalGradient(listOf(BrandBlue, Color(0xFF4F46E5)))
+                            )
+                            .clickable(enabled = !busy, onClick = onConnectWallet),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = "Drop a wallet",
-                            fontFamily = ExpressiveDisplayFont,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.3).sp,
-                            color = InkDark
-                        )
-
-                        Surface(
-                            shape = CircleShape,
-                            color = MintBg
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(MintText)
+                            if (isConnectingWallet) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(19.dp),
+                                    color = Color.White,
+                                    strokeWidth = 2.4.dp
                                 )
                                 Text(
-                                    text = "No signing",
-                                    fontFamily = RoundedDisplayFont,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MintText
+                                    text = "Connecting wallet…",
+                                    fontFamily = ExpressiveDisplayFont,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = (-0.3).sp,
+                                    color = Color.White
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.AccountBalanceWallet,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                                Text(
+                                    text = "Connect Wallet",
+                                    fontFamily = ExpressiveDisplayFont,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = (-0.3).sp,
+                                    color = Color.White
                                 )
                             }
                         }
                     }
 
+                    // Crisp divider between Connect Wallet & Read-Only Paste
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        HorizontalDivider(modifier = Modifier.weight(1f), color = TrackSoft)
+                        Text(
+                            text = "or paste read-only",
+                            fontFamily = RoundedDisplayFont,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = InkMuted
+                        )
+                        HorizontalDivider(modifier = Modifier.weight(1f), color = TrackSoft)
+                    }
+
+                    // Option B: Read-Only Paste Solana Address + Scan
                     OutlinedTextField(
                         value = walletInput,
                         onValueChange = onWalletChange,
                         placeholder = {
                             Text(
-                                text = "Paste public key…",
+                                text = "Paste Solana public key…",
                                 fontFamily = RoundedDisplayFont,
                                 fontSize = 14.sp,
                                 color = InkMuted
@@ -1595,7 +1677,46 @@ private fun PasteWalletScreen(
                             color = InkDark
                         ),
                         trailingIcon = {
-                            if (walletInput.isNotBlank()) {
+                            if (isScanning) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    color = BrandBlue,
+                                    strokeWidth = 2.2.dp
+                                )
+                            } else if (isValid) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(end = 6.dp)
+                                ) {
+                                    Surface(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable(enabled = !busy, onClick = onFindPositions),
+                                        shape = CircleShape,
+                                        color = InkDark
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = "Scan",
+                                                fontFamily = ExpressiveDisplayFont,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White
+                                            )
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                                contentDescription = "Scan",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            } else if (walletInput.isNotBlank()) {
                                 IconButton(onClick = { onWalletChange("") }) {
                                     Icon(
                                         imageVector = Icons.Rounded.Close,
@@ -1609,7 +1730,7 @@ private fun PasteWalletScreen(
                                     modifier = Modifier
                                         .padding(end = 6.dp)
                                         .clip(CircleShape)
-                                        .clickable(onClick = onPasteClick),
+                                        .clickable(enabled = !busy, onClick = onPasteAndScan),
                                     shape = CircleShape,
                                     color = BrandBlueSoft
                                 ) {
@@ -1620,7 +1741,7 @@ private fun PasteWalletScreen(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.ContentPaste,
-                                            contentDescription = "Paste",
+                                            contentDescription = "Paste & Scan",
                                             tint = BrandBlue,
                                             modifier = Modifier.size(14.dp)
                                         )
@@ -1637,7 +1758,7 @@ private fun PasteWalletScreen(
                         },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(
-                            onSearch = { if (isValid && !isScanning) onFindPositions() }
+                            onSearch = { if (isValid && !busy) onFindPositions() }
                         ),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = BrandBlue,
@@ -1656,82 +1777,6 @@ private fun PasteWalletScreen(
                             color = CoralAlert,
                             modifier = Modifier.padding(start = 4.dp)
                         )
-                    }
-
-                    // Expressive Tactile Gradient Pill Button (Always Alive — 1-Tap Paste & Scan OR Scan Live!)
-                    val btnBrush = if (isValid || isScanning) {
-                        Brush.horizontalGradient(listOf(BrandBlue, Color(0xFF4F46E5)))
-                    } else {
-                        Brush.horizontalGradient(listOf(Color(0xFF14161D), Color(0xFF252936)))
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(60.dp)
-                            .shadow(
-                                elevation = 14.dp,
-                                shape = CircleShape,
-                                ambientColor = if (isValid) BrandBlue.copy(alpha = 0.4f) else Color(0x3314161D),
-                                spotColor = if (isValid) BrandBlue.copy(alpha = 0.4f) else Color(0x3314161D)
-                            )
-                            .clip(CircleShape)
-                            .background(btnBrush)
-                            .clickable(enabled = !isScanning) {
-                                if (isValid) onFindPositions() else onPasteAndScan()
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            if (isScanning) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    color = Color.White,
-                                    strokeWidth = 2.4.dp
-                                )
-                                Text(
-                                    text = "Scanning Solana…",
-                                    fontFamily = ExpressiveDisplayFont,
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    letterSpacing = (-0.3).sp,
-                                    color = Color.White
-                                )
-                            } else if (isValid) {
-                                Text(
-                                    text = "Scan Positions",
-                                    fontFamily = ExpressiveDisplayFont,
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    letterSpacing = (-0.3).sp,
-                                    color = Color.White
-                                )
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.Bolt,
-                                    contentDescription = null,
-                                    tint = Color(0xFF4ADE80),
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Text(
-                                    text = "Paste & Scan",
-                                    fontFamily = ExpressiveDisplayFont,
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    letterSpacing = (-0.3).sp,
-                                    color = Color.White
-                                )
-                            }
-                        }
                     }
                 }
             }
@@ -2074,6 +2119,10 @@ private fun ConfigureAlertsScreen(
                     }
                 }
             }
+
+            item {
+                CoinGeckoAttributionFooter()
+            }
         }
 
         // Sticky Bottom Confirm CTA
@@ -2128,6 +2177,7 @@ private fun ConfigureAlertsScreen(
 @Composable
 private fun PushPalHomeScreen(
     wallet: String,
+    connectedViaMwa: Boolean,
     snapshot: WalletSnapshot?,
     isMonitoring: Boolean,
     activeTab: FilterTab,
@@ -2284,21 +2334,41 @@ private fun PushPalHomeScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable(onClick = onOpenWalletSwitcher),
-                        shape = CircleShape,
-                        color = CardWhite
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = shortWallet(wallet),
-                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
-                            fontFamily = MonoFont,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = InkDark
-                        )
+                        Surface(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable(onClick = onOpenWalletSwitcher),
+                            shape = CircleShape,
+                            color = CardWhite
+                        ) {
+                            Text(
+                                text = shortWallet(wallet),
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
+                                fontFamily = MonoFont,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = InkDark
+                            )
+                        }
+                        if (connectedViaMwa) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MintBg
+                            ) {
+                                Text(
+                                    text = "MWA ✓",
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                    fontFamily = RoundedDisplayFont,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MintText
+                                )
+                            }
+                        }
                     }
 
                     Surface(
@@ -2400,6 +2470,11 @@ private fun PushPalHomeScreen(
                         onToggleBell = { onTogglePositionBell(pos) }
                     )
                 }
+            }
+
+            // Required CoinGecko API Attribution Footer
+            item {
+                CoinGeckoAttributionFooter()
             }
         }
 
@@ -3131,6 +3206,54 @@ private fun LightRescueSheet(
                 fontWeight = FontWeight.Bold,
                 color = Color.White
             )
+        }
+
+        CoinGeckoAttributionFooter()
+    }
+}
+
+@Composable
+private fun CoinGeckoAttributionFooter() {
+    val context = LocalContext.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            modifier = Modifier
+                .clip(CircleShape)
+                .clickable {
+                    context.startActivity(
+                        Intent(
+                            Intent.ACTION_VIEW,
+                            Uri.parse("https://www.coingecko.com?utm_source=pushpal&utm_medium=referral")
+                        )
+                    )
+                },
+            shape = CircleShape,
+            color = CardWhite.copy(alpha = 0.85f)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF8DC63F))
+                )
+                Text(
+                    text = "Market data by CoinGecko API",
+                    fontFamily = RoundedDisplayFont,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = InkMuted
+                )
+            }
         }
     }
 }

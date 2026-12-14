@@ -542,6 +542,9 @@ app.get("/", (_req, res) => {
 
     <div class="toast" id="toast"></div>
     <div class="list" id="positions"></div>
+    <div style="text-align:center;margin-top:24px;font-size:12px;color:#6B7280;">
+      <a href="https://www.coingecko.com?utm_source=pushpal&utm_medium=referral" target="_blank" style="color:#6B7280;text-decoration:none;font-weight:600;">Market data powered by CoinGecko API</a>
+    </div>
   </div>
   <script>
     let es = null;

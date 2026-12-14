@@ -15,9 +15,10 @@ android {
         versionCode = 1
         versionName = "1.0.0"
 
-        // Override via -PRAILWAY_URL=... when building release APK for your deployed Railway service
+        // Override via -PRAILWAY_URL=... or -PSERVER_URL=... when deploying your own backend
         val defaultServerUrl = (project.findProperty("RAILWAY_URL") as String?)
-            ?: "http://10.0.2.2:3001"
+            ?: (project.findProperty("SERVER_URL") as String?)
+            ?: "https://pushpal-api-production-9cd9732f.up.railway.app"
         buildConfigField("String", "DEFAULT_SERVER_URL", "\"$defaultServerUrl\"")
     }
 
@@ -58,4 +59,5 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.squareup.okhttp3:okhttp-sse:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("com.solanamobile:mobile-wallet-adapter-clientlib-ktx:2.0.8")
 }
