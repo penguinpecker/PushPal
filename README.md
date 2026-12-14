@@ -4,15 +4,15 @@
 
 <p align="center">
   <strong>Native Solana Seeker alerts for Perps, Kamino Lending, Active NFT Listings &amp; Tokens.</strong><br />
-  Connect via <strong>Solana Mobile Wallet Adapter (MWA 2.0)</strong> or paste any public key read-only — powered by live on-chain readers, <strong>CoinGecko Onchain API</strong>, and a Railway SSE push server.
+  Connect via <strong>Solana Mobile Wallet Adapter (MWA 2.0)</strong> or paste any public key read-only — powered by live on-chain readers, <strong>CoinGecko Onchain API</strong>, and a <strong>Cloudflare Workers &amp; Containers</strong> SSE push server.
 </p>
 
 <p align="center">
   <a href="https://github.com/penguinpecker/PushPal/raw/main/apk/PushPal-Seeker.apk">
     <img src="https://img.shields.io/badge/Download-Seeker%20APK%20v1.0.0-2474FF?style=for-the-badge&logo=android&logoColor=white" alt="Download Seeker APK" />
   </a>
-  <a href="https://pushpal-api-production-9cd9732f.up.railway.app">
-    <img src="https://img.shields.io/badge/Live%20Server-Railway-181A20?style=for-the-badge&logo=railway&logoColor=white" alt="Live Railway Server" />
+  <a href="https://liqpulse-api.penguinpecker1.workers.dev">
+    <img src="https://img.shields.io/badge/Live%20Server-Cloudflare-F38020?style=for-the-badge&logo=cloudflare&logoColor=white" alt="Live Cloudflare Server" />
   </a>
   <img src="https://img.shields.io/badge/Solana%20Mobile-MWA%202.0%20%2B%20Seeker-16A34A?style=for-the-badge" alt="Solana Mobile MWA 2.0" />
   <a href="LICENSE">
@@ -29,7 +29,7 @@ Solana DeFi protocols don't call your phone before a wick liquidates your positi
 - **Connect Wallet (MWA 2.0) OR Paste Read-Only:** Tap **Connect Wallet** to authorize via Seed Vault / Phantom / Fake Wallet and sign a safe off-chain alert verification message—or paste any public Solana address read-only with zero signing.
 - **100% Real Mainnet Data Only:** Zero fake or stock positions. Every card reflects live Solana mainnet state + real-time **CoinGecko Onchain API** pricing, 24h realized volatility (σ), and hourly OHLCV sparklines.
 - **Per-Position Notification Types:** Choose exactly what alerts you want on *each individual position*—pin a **Live Position Bar** in your Android status shade, arm **Liquidation** warnings, get an instant **`NFT Sold!`** push on active listings, or watch sharp **Price Moves**.
-- **Anti-Spam Smart Deduplication:** State-change tracking on both the Railway server and Android guarantees you never get spammed with duplicate alerts—PushPal only re-pings if risk escalates (`WARNING → CRITICAL`), liquidation distance tightens further (`≥ 1.5%`), or an NFT sells.
+- **Anti-Spam Smart Deduplication:** State-change tracking on both the Cloudflare watcher and Android guarantees you never get spammed with duplicate alerts—PushPal only re-pings if risk escalates (`WARNING → CRITICAL`), liquidation distance tightens further (`≥ 1.5%`), or an NFT sells.
 
 ---
 
@@ -90,7 +90,7 @@ PushPal is a **100% native Android app (Kotlin + Jetpack Compose)** engineered s
 
 ## How CoinGecko API is used
 
-Built for **Long Tail: A CoinGecko API Hackathon on Solana**. `COINGECKO_API_KEY` stays **exclusively on the Railway backend** (never bundled in the Android APK or committed to git) with TTL caching, Demo/Pro tier auto-routing (`COINGECKO_API_TIER`), and clickable **`Market data by CoinGecko API`** attribution wherever market data is displayed.
+Built for **Long Tail: A CoinGecko API Hackathon on Solana**. `COINGECKO_API_KEY` stays **exclusively in Cloudflare Worker secrets** (never bundled in the Android APK or committed to git) with TTL caching, Demo/Pro tier auto-routing (`COINGECKO_API_TIER`), and clickable **`Market data by CoinGecko API`** attribution wherever market data is displayed.
 
 | CoinGecko Endpoint | Role in PushPal |
 |---|---|
@@ -119,8 +119,8 @@ Built for **Long Tail: A CoinGecko API Hackathon on Solana**. `COINGECKO_API_KEY
 | Resource | Link |
 |---|---|
 | **Installable Solana Seeker APK (Direct)** | [**apk/PushPal-Seeker.apk**](https://github.com/penguinpecker/PushPal/raw/main/apk/PushPal-Seeker.apk) (or [GitHub Release v1.0.0](https://github.com/penguinpecker/PushPal/releases/tag/v1.0.0)) |
-| **Live Railway Watcher & Console** | https://pushpal-api-production-9cd9732f.up.railway.app |
-| **Live Health Check** | https://pushpal-api-production-9cd9732f.up.railway.app/health |
+| **Live Cloudflare Watcher & Console** | https://liqpulse-api.penguinpecker1.workers.dev |
+| **Live Health Check** | https://liqpulse-api.penguinpecker1.workers.dev/health |
 
 ### Try Immediately with Real Active Mainnet Wallets
 Connect your Seeker wallet via **MWA** or paste any public address below read-only:
@@ -143,7 +143,7 @@ flowchart LR
     R["Solana Mainnet RPC\n(SOL & SPL Balances)"] --> S
     CG["CoinGecko Onchain API\n(Batch Pricing, Pools, OHLCV Vol, 300 Trades)\nServer-Side Key Only"] --> S
 
-    S["PushPal Railway Watcher\n(Node.js · Express · TypeScript)"]
+    S["PushPal Cloudflare Watcher\n(Cloudflare Workers · Containers · Express)"]
     S -->|"SSE /api/stream\nPer-position posModes\n+ Anti-Spam State Dedupe"| A["Solana Seeker Android App\n(Kotlin · Jetpack Compose · MWA 2.0)"]
     S -.->|"Optional Google Cloud\nFCM HTTP v1 Push"| A
 
@@ -156,7 +156,7 @@ flowchart LR
 
 ## Server API Reference
 
-Base URL: `https://pushpal-api-production-9cd9732f.up.railway.app`
+Base URL: `https://liqpulse-api.penguinpecker1.workers.dev`
 
 | Method & Endpoint | Description |
 |---|---|
@@ -191,25 +191,21 @@ npm start
 # Runs on http://localhost:3001
 ```
 
-### 3. Deploy Server to Railway
+### 3. Deploy Server to Cloudflare Workers & Containers
 ```bash
-cd server
-railway login
-railway init --name pushpal-watcher
-railway add --service pushpal-api \
-  --variables COINGECKO_API_KEY=YOUR_KEY \
-  --variables COINGECKO_API_TIER=demo \
-  --variables PORT=3001
-railway domain --service pushpal-api --port 3001
-railway up --service pushpal-api
+cd cloudflare
+npm install
+npx wrangler login
+npx wrangler secret put COINGECKO_API_KEY
+npx wrangler deploy
 ```
-*(Optional)* Set `FCM_SERVICE_ACCOUNT_JSON` in Railway to also dispatch Google Cloud FCM HTTP v1 pushes via `server/src/fcm.ts`.
+*(Optional)* Set `FCM_SERVICE_ACCOUNT_JSON` via `npx wrangler secret put FCM_SERVICE_ACCOUNT_JSON` to also dispatch Google Cloud FCM HTTP v1 pushes via `server/src/fcm.ts`.
 
 ### 4. Build Android APK from Source
 Requires JDK 17 and Android SDK (API 35):
 ```bash
 cd android
-./gradlew assembleDebug -PRAILWAY_URL=https://pushpal-api-production-9cd9732f.up.railway.app
+./gradlew assembleDebug -PSERVER_URL=https://liqpulse-api.penguinpecker1.workers.dev
 # Output: android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
@@ -220,16 +216,18 @@ cd android
 ```text
 PushPal/
 ├── apk/
-│   └── PushPal-Seeker.apk             # Pre-built installable Seeker APK (wired to live Railway backend)
-├── server/                            # Railway Node.js + TypeScript watcher & push server
+│   └── PushPal-Seeker.apk             # Pre-built installable Seeker APK (wired to live Cloudflare backend)
+├── cloudflare/                        # Cloudflare Workers + Containers deployment wrapper
+│   ├── src/index.ts                   # Durable Object Container proxy (LiqPulseContainer)
+│   └── wrangler.jsonc                 # Cloudflare Worker, Container & Durable Object config
+├── server/                            # Node.js + TypeScript watcher & push server (runs inside Cloudflare Container)
 │   ├── src/
 │   │   ├── index.ts                   # Express API, SSE push stream, per-position posModes, NFT sale watcher & anti-spam dedupe
 │   │   ├── protocols.ts               # Live Jupiter Perps, Kamino Lending, Magic Eden active listings & Solana RPC readers
 │   │   ├── coingecko.ts               # CoinGecko Onchain batch token pricing, pools, OHLCV volatility & whale risk
 │   │   ├── fcm.ts                     # Optional Google Cloud FCM HTTP v1 push dispatcher
 │   │   └── types.ts                   # Shared telemetry & alert schemas
-│   ├── Dockerfile                     # Production container for Railway
-│   ├── railway.json                   # Railway build & /health check config
+│   ├── Dockerfile                     # Production Alpine container image for Cloudflare Containers
 │   └── .env.example                   # Environment variable template (no real keys)
 ├── android/                           # Native Kotlin + Jetpack Compose Solana Seeker app
 │   └── app/src/main/

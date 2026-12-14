@@ -40,7 +40,7 @@ sealed class MwaConnectOutcome {
 
 class SolanaMwaManager {
     private val identity = ConnectionIdentity(
-        identityUri = Uri.parse("https://pushpal-api-production-9cd9732f.up.railway.app"),
+        identityUri = Uri.parse("https://liqpulse-api.penguinpecker1.workers.dev"),
         iconUri = Uri.parse("favicon.ico"),
         identityName = "PushPal"
     )

@@ -15,10 +15,9 @@ android {
         versionCode = 1
         versionName = "1.0.0"
 
-        // Override via -PRAILWAY_URL=... or -PSERVER_URL=... when deploying your own backend
-        val defaultServerUrl = (project.findProperty("RAILWAY_URL") as String?)
-            ?: (project.findProperty("SERVER_URL") as String?)
-            ?: "https://pushpal-api-production-9cd9732f.up.railway.app"
+        // Override via -PSERVER_URL=... when deploying your own Cloudflare Worker/Container backend
+        val defaultServerUrl = (project.findProperty("SERVER_URL") as String?)
+            ?: "https://liqpulse-api.penguinpecker1.workers.dev"
         buildConfigField("String", "DEFAULT_SERVER_URL", "\"$defaultServerUrl\"")
     }
 

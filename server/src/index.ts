@@ -605,5 +605,5 @@ app.get("/", (_req, res) => {
 });
 
 app.listen(PORT, "0.0.0.0", () => {
-  console.log(`LiqPulse Railway Watcher running on http://0.0.0.0:${PORT}`);
+  console.log(`PushPal Watcher running on http://0.0.0.0:${PORT}`);
 });
