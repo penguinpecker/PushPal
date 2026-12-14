@@ -10,3 +10,4 @@ android/app/google-services.json
 *.jks
 *.keystore
 .DS_Store
+.wrangler/
